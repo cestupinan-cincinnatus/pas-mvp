@@ -10,6 +10,7 @@
     "test:logica": "node scripts/verificar-logica.mjs"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.49.0",
     "leaflet": "^1.9.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
