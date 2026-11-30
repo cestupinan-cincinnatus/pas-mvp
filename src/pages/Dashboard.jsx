@@ -55,7 +55,7 @@ export default function Dashboard() {
 
   const alternarCapa = (k) => setCapas((c) => ({ ...c, [k]: !c[k] }));
 
-  const salir = () => { cerrarSesion(); nav('/login', { replace: true }); };
+  const salir = async () => { await cerrarSesion(); nav('/login', { replace: true }); };
 
   const seleccionar = (id) => { setSeleccionId(id); setVistaMovil('mapa'); };
 
