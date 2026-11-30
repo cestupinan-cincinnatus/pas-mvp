@@ -103,13 +103,18 @@ async function crear(cuerpo) {
   }
 
   const id = data.user.id;
-  const { error: ePerfil } = await admin
+  // El trigger on_auth_user_created ya insertó el perfil (rol 'operador'): el upsert fija el nombre y el rol
+  // elegidos y, si el trigger no hubiera corrido, crea la fila. Se verifica leyendo lo que quedó guardado.
+  const { data: perfil, error: ePerfil } = await admin
     .from('perfiles')
-    .upsert({ id, nombre, rol, activo: true }, { onConflict: 'id' });
-  if (ePerfil) {
-    // Sin perfil no puede entrar: se revierte para no dejar cuentas huérfanas.
+    .upsert({ id, nombre, rol, activo: true }, { onConflict: 'id' })
+    .select('id, rol, activo')
+    .single();
+  if (ePerfil || perfil?.rol !== rol || perfil?.activo !== true) {
+    // Sin perfil correcto no puede entrar: se revierte (perfil primero, por si no hay ON DELETE CASCADE).
+    await admin.from('perfiles').delete().eq('id', id).then(() => {}, () => {});
     await admin.auth.admin.deleteUser(id).catch(() => {});
-    throw ePerfil;
+    throw ePerfil || new Error('El perfil no quedó con el rol esperado.');
   }
 
   return fin(201, { usuario: { id, nombre, correo, rol, activo: true } });
