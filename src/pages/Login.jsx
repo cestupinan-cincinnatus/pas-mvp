@@ -1,27 +1,43 @@
 import { useState } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/auth.js';
 import { LogoPAS, NombrePAS } from '../components/Marca.jsx';
 
 export default function Login() {
-  const { usuario, iniciarSesion, accesoRapido } = useAuth();
+  const { usuario, iniciarSesion, solicitarRecuperacion } = useAuth();
   const nav = useNavigate();
+  const loc = useLocation();
+  const [modo, setModo] = useState('login'); // 'login' | 'recuperar'
   const [correo, setCorreo] = useState('');
   const [clave, setClave] = useState('');
   const [error, setError] = useState('');
+  const [aviso, setAviso] = useState(loc.state?.mensaje || '');
+  const [enviando, setEnviando] = useState(false);
 
   if (usuario) return <Navigate to="/dashboard" replace />;
 
-  const enviar = (e) => {
-    e.preventDefault();
-    const r = iniciarSesion(correo, clave);
-    if (!r.ok) setError(r.error);
-    else nav('/dashboard', { replace: true });
+  const cambiarModo = (m) => {
+    setModo(m);
+    setError('');
+    setAviso('');
+    setClave('');
   };
 
-  const rapido = (rol) => {
-    accesoRapido(rol);
-    nav('/dashboard', { replace: true });
+  const enviar = async (e) => {
+    e.preventDefault();
+    if (enviando) return;
+    setEnviando(true);
+    setError('');
+    setAviso('');
+    if (modo === 'recuperar') {
+      const r = await solicitarRecuperacion(correo);
+      setAviso(r.mensaje);
+    } else {
+      const r = await iniciarSesion(correo, clave);
+      if (!r.ok) setError(r.error);
+      else nav('/dashboard', { replace: true });
+    }
+    setEnviando(false);
   };
 
   return (
@@ -59,34 +75,38 @@ export default function Login() {
       {/* Formulario */}
       <section className="flex flex-1 items-center justify-center bg-humo p-6 text-pizarra lg:max-w-xl">
         <div className="w-full max-w-md">
-          <h2 className="text-3xl font-black">Iniciar sesión</h2>
-          <p className="mt-1 text-slate-600">Ingresa con tu cuenta autorizada de PAS.</p>
+          <h2 className="text-3xl font-black">{modo === 'login' ? 'Iniciar sesión' : 'Recuperar contraseña'}</h2>
+          <p className="mt-1 text-slate-600">
+            {modo === 'login' ? 'Ingresa con tu cuenta autorizada de PAS.' : 'Ingresa tu correo y te enviaremos un enlace temporal.'}
+          </p>
 
           <form onSubmit={enviar} className="mt-6 space-y-4" noValidate>
             <div>
               <label htmlFor="correo" className="etiqueta">Correo electrónico</label>
               <input id="correo" type="email" autoComplete="username" className="campo" placeholder="usuario@pas.ec" value={correo} onChange={(e) => { setCorreo(e.target.value); setError(''); }} required />
             </div>
-            <div>
-              <label htmlFor="clave" className="etiqueta">Contraseña</label>
-              <input id="clave" type="password" autoComplete="current-password" className="campo" placeholder="••••••••" value={clave} onChange={(e) => { setClave(e.target.value); setError(''); }} required />
-            </div>
+            {modo === 'login' && (
+              <div>
+                <label htmlFor="clave" className="etiqueta">Contraseña</label>
+                <input id="clave" type="password" autoComplete="current-password" className="campo" placeholder="••••••••" value={clave} onChange={(e) => { setClave(e.target.value); setError(''); }} required />
+              </div>
+            )}
             {error && (
               <div role="alert" className="rounded-xl border-2 border-red-300 bg-red-50 px-4 py-3 text-sm font-semibold text-critico">{error}</div>
             )}
-            <button type="submit" className="btn-primario w-full">Entrar al Centro de Monitoreo</button>
+            {aviso && (
+              <div role="status" className="rounded-xl border-2 border-sky-300 bg-sky-50 px-4 py-3 text-sm font-semibold text-slate-700">{aviso}</div>
+            )}
+            <button type="submit" disabled={enviando} className="btn-primario w-full disabled:opacity-60">
+              {modo === 'login' ? 'Entrar al Centro de Monitoreo' : 'Enviar enlace de recuperación'}
+            </button>
           </form>
 
-          <p className="mt-3 text-xs text-slate-500">¿Necesitas acceso? Solicítalo al administrador de tu organización. No hay registro público.</p>
+          <button type="button" onClick={() => cambiarModo(modo === 'login' ? 'recuperar' : 'login')} className="mt-3 text-sm font-semibold text-cian underline">
+            {modo === 'login' ? '¿Olvidaste tu contraseña?' : 'Volver a iniciar sesión'}
+          </button>
 
-          {/* Acceso Rápido Demo (discreto) */}
-          <div className="mt-8 rounded-xl border border-dashed border-slate-300 p-3">
-            <div className="mb-2 text-center text-[11px] font-bold uppercase tracking-widest text-slate-400">Acceso rápido demo</div>
-            <div className="grid grid-cols-2 gap-2">
-              <button type="button" onClick={() => rapido('admin')} className="rounded-lg bg-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-300">Entrar como Admin</button>
-              <button type="button" onClick={() => rapido('operador')} className="rounded-lg bg-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-300">Entrar como Operador</button>
-            </div>
-          </div>
+          <p className="mt-3 text-xs text-slate-500">¿Necesitas acceso? Solicítalo al administrador de tu organización. No hay registro público.</p>
 
           <div className="mt-6 flex flex-wrap justify-center gap-4 text-sm font-semibold">
             <Link to="/comunidad" className="text-cian underline">Hub Ciudadano (público)</Link>
