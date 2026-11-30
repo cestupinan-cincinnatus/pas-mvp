@@ -1,76 +1,172 @@
-// Autenticación local para el MVP (sesión en sessionStorage).
-// Preparada para reemplazarse por Supabase Auth: basta con sustituir `iniciarSesion` y `cerrarSesion`
-// por supabase.auth.signInWithPassword / signOut y leer el rol desde el perfil del usuario.
-import { createContext, useContext, useState, useCallback, createElement } from 'react';
+// Autenticación con Supabase Auth. El rol y el estado activo se leen de public.perfiles.
+import { createContext, useContext, useState, useCallback, useEffect, useRef, createElement } from 'react';
+import { supabase } from './supabase.js';
 
-const CLAVE_SESION = 'pas.sesion.v1';
-const CLAVE_USUARIOS = 'pas.usuarios.v1';
+// Claves locales heredadas del MVP: se purgan siempre para no arrastrar datos de otra sesión.
+const CLAVES_LOCALES_RESIDUALES = ['pas.sesion.v1', 'pas.usuarios.v1'];
 
-const USUARIOS_DEMO = [
-  { id: 'u1', nombre: 'Administrador PAS', correo: 'admin@pas.ec', clave: 'admin123', rol: 'admin', activo: true },
-  { id: 'u2', nombre: 'Operador de Monitoreo', correo: 'operador@pas.ec', clave: 'operador123', rol: 'operador', activo: true },
-];
+export const MSG_LOGIN_ERROR = 'Email o contraseña incorrectos.';
+export const MSG_RECUPERACION = 'Si el correo está registrado, recibirás un enlace temporal para restablecer tu contraseña.';
 
-export function listarUsuarios() {
-  try {
-    const crudo = localStorage.getItem(CLAVE_USUARIOS);
-    if (crudo) return JSON.parse(crudo);
-  } catch (_) { /* ignora */ }
-  localStorage.setItem(CLAVE_USUARIOS, JSON.stringify(USUARIOS_DEMO));
-  return USUARIOS_DEMO;
-}
-
-export function guardarUsuarios(lista) {
-  localStorage.setItem(CLAVE_USUARIOS, JSON.stringify(lista));
-}
-
-function leerSesion() {
-  try {
-    const s = sessionStorage.getItem(CLAVE_SESION);
-    return s ? JSON.parse(s) : null;
-  } catch {
-    return null;
+function limpiarLocal() {
+  for (const k of CLAVES_LOCALES_RESIDUALES) {
+    try { sessionStorage.removeItem(k); } catch { /* ignora */ }
+    try { localStorage.removeItem(k); } catch { /* ignora */ }
   }
+}
+
+async function revocarSesion() {
+  try {
+    await supabase.auth.signOut({ scope: 'global' });
+  } catch {
+    // Sin red u otro fallo: al menos cierra la sesión local.
+    try { await supabase.auth.signOut({ scope: 'local' }); } catch { /* ignora */ }
+  }
+  limpiarLocal();
+}
+
+// Devuelve la sesión de la app o null si no hay perfil o está inactivo. Lanza si la consulta falla (red/servidor).
+async function cargarPerfil(user) {
+  const { data, error } = await supabase.from('perfiles').select('*').eq('id', user.id).maybeSingle();
+  if (error) throw error;
+  if (!data || data.activo !== true) return null;
+  return { id: user.id, nombre: data.nombre ?? user.email, correo: user.email, rol: data.rol };
+}
+
+// Enlaces de recuperación vencidos/inválidos llegan con error_code en query o hash.
+function enlaceConError() {
+  const crudo = `${window.location.search}&${window.location.hash}`;
+  return /error_code=|error=access_denied/.test(crudo);
 }
 
 const AuthCtx = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [usuario, setUsuario] = useState(leerSesion);
+  const [usuario, setUsuario] = useState(null);
+  const [cargando, setCargando] = useState(true);
+  const [recuperando, setRecuperando] = useState(false);
+  const recuperandoRef = useRef(false);
 
-  const abrir = useCallback((u) => {
-    const sesion = { id: u.id, nombre: u.nombre, correo: u.correo, rol: u.rol };
-    sessionStorage.setItem(CLAVE_SESION, JSON.stringify(sesion));
-    setUsuario(sesion);
-    return sesion;
+  const marcarRecuperando = useCallback((v) => {
+    recuperandoRef.current = v;
+    setRecuperando(v);
   }, []);
 
-  const iniciarSesion = useCallback(
-    (correo, clave) => {
-      const u = listarUsuarios().find(
-        (x) => x.correo.toLowerCase() === String(correo).trim().toLowerCase() && x.clave === clave && x.activo
-      );
-      if (!u) return { ok: false, error: 'Credenciales incorrectas o usuario inactivo.' };
-      abrir(u);
+  useEffect(() => {
+    let vivo = true;
+
+    if (enlaceConError()) {
+      window.history.replaceState(null, '', window.location.pathname);
+      window.location.hash = '#/restablecer?enlace=invalido';
+    }
+
+    const sincronizar = async (session) => {
+      if (!session?.user) {
+        limpiarLocal();
+        if (vivo) setUsuario(null);
+        return;
+      }
+      let ses;
+      try {
+        ses = await cargarPerfil(session.user);
+      } catch {
+        return; // fallo de red/servidor: no se cierra la sesión por un error transitorio
+      }
+      if (!vivo || recuperandoRef.current) return; // sesión de recuperación: no abre el dashboard
+      if (!ses) {
+        await revocarSesion(); // sin perfil o inactivo
+        if (vivo) setUsuario(null);
+        return;
+      }
+      setUsuario(ses);
+    };
+
+    const { data } = supabase.auth.onAuthStateChange((evento, session) => {
+      if (evento === 'PASSWORD_RECOVERY') {
+        marcarRecuperando(true);
+        setUsuario(null);
+        setCargando(false);
+        window.location.hash = '#/restablecer';
+        return;
+      }
+      if (evento === 'SIGNED_OUT') marcarRecuperando(false);
+      // No se hacen llamadas a Supabase dentro del callback: se difieren para evitar bloqueos.
+      setTimeout(async () => {
+        await sincronizar(session);
+        if (vivo) setCargando(false);
+      }, 0);
+    });
+
+    // Revalida el perfil cada 5 min y al volver a la pestaña: un usuario desactivado pierde acceso
+    // sin esperar a que expire su token.
+    const revalidar = async () => {
+      if (recuperandoRef.current) return;
+      const { data: s } = await supabase.auth.getSession();
+      if (s?.session) await sincronizar(s.session);
+    };
+    const intervalo = setInterval(revalidar, 5 * 60 * 1000);
+    window.addEventListener('focus', revalidar);
+
+    return () => {
+      vivo = false;
+      clearInterval(intervalo);
+      window.removeEventListener('focus', revalidar);
+      data.subscription.unsubscribe();
+    };
+  }, [marcarRecuperando]);
+
+  const iniciarSesion = useCallback(async (correo, clave) => {
+    const generico = { ok: false, error: MSG_LOGIN_ERROR };
+    try {
+      limpiarLocal();
+      const { data, error } = await supabase.auth.signInWithPassword({ email: String(correo).trim(), password: clave });
+      if (error || !data?.user) return generico;
+      const ses = await cargarPerfil(data.user);
+      if (!ses) {
+        await revocarSesion();
+        return generico;
+      }
+      setUsuario(ses);
       return { ok: true };
-    },
-    [abrir]
-  );
-
-  const accesoRapido = useCallback(
-    (rol) => {
-      const u = listarUsuarios().find((x) => x.rol === rol && x.activo) || USUARIOS_DEMO.find((x) => x.rol === rol);
-      abrir(u);
-    },
-    [abrir]
-  );
-
-  const cerrarSesion = useCallback(() => {
-    sessionStorage.removeItem(CLAVE_SESION);
-    setUsuario(null);
+    } catch {
+      await revocarSesion(); // p. ej. falló la consulta del perfil tras abrir sesión
+      return generico;
+    }
   }, []);
 
-  return createElement(AuthCtx.Provider, { value: { usuario, iniciarSesion, accesoRapido, cerrarSesion } }, children);
+  const cerrarSesion = useCallback(async () => {
+    await revocarSesion();
+    marcarRecuperando(false);
+    setUsuario(null);
+  }, [marcarRecuperando]);
+
+  // Siempre responde igual, exista o no el correo.
+  const solicitarRecuperacion = useCallback(async (correo) => {
+    try {
+      await supabase.auth.resetPasswordForEmail(String(correo).trim(), {
+        redirectTo: `${window.location.origin}${window.location.pathname}`,
+      });
+    } catch { /* ignora: no se revela nada */ }
+    return { ok: true, mensaje: MSG_RECUPERACION };
+  }, []);
+
+  const restablecerClave = useCallback(async (password) => {
+    const { error } = await supabase.auth.updateUser({ password });
+    if (error) {
+      const vencido = error.status === 401 || error.status === 403 || /session|expired|jwt|token/i.test(error.message);
+      return { ok: false, vencido, error: 'No se pudo actualizar la contraseña. Verifica que cumpla los requisitos e inténtalo de nuevo.' };
+    }
+    await revocarSesion(); // obliga a iniciar sesión con la nueva contraseña
+    marcarRecuperando(false);
+    setUsuario(null);
+    return { ok: true };
+  }, [marcarRecuperando]);
+
+  return createElement(
+    AuthCtx.Provider,
+    { value: { usuario, cargando, recuperando, iniciarSesion, cerrarSesion, solicitarRecuperacion, restablecerClave } },
+    children
+  );
 }
 
 export const useAuth = () => useContext(AuthCtx);
