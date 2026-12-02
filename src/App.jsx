@@ -1,5 +1,7 @@
+import { useEffect } from 'react';
 import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './lib/auth.js';
+import { iniciarSincronizacion } from './lib/reportes.js';
 import Login from './pages/Login.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Reportar from './pages/Reportar.jsx';
@@ -22,18 +24,23 @@ function RedirigirInicio() {
   return <Navigate to={usuario ? '/dashboard' : '/login'} replace />;
 }
 
+function Sincronizador() {
+  const { usuario } = useAuth();
+  useEffect(() => iniciarSincronizacion(usuario), [usuario]);
+  return null;
+}
+
 export default function App() {
   return (
     <AuthProvider>
+      <Sincronizador />
       <HashRouter>
         <Routes>
           <Route path="/" element={<RedirigirInicio />} />
           <Route path="/login" element={<Login />} />
           <Route path="/restablecer" element={<Restablecer />} />
           <Route path="/dashboard" element={<Protegida><Dashboard /></Protegida>} />
-          {/* /reportar: accesible por enlace directo (voluntarios en campo) y desde el dashboard */}
-          <Route path="/reportar" element={<Reportar />} />
-          {/* /comunidad: público, sin login */}
+          <Route path="/reportar" element={<Protegida><Reportar /></Protegida>} />
           <Route path="/comunidad" element={<Comunidad />} />
           <Route path="*" element={<RedirigirInicio />} />
         </Routes>
