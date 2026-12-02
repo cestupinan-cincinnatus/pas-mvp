@@ -690,22 +690,3 @@ export default function Dashboard() {
     </div>
   );
 }
-```[cite: 19]
-
----
-
-### Flujo completo ahora
-
-1. En **Mis reportes** / **Todos los reportes**, cada tarjeta tiene su botón **`✎ Editar`** y muestra `Ediciones: usadas/permitidas` para el operador[cite: 18].
-2. Al pulsar **`✎ Editar`**, navega a `/reportar` cargando ese reporte: si aún tiene cupo (o es `admin`), guarda y suma `+1` edición; si ya llegó al límite, bloquea la edición y muestra el formulario para solicitar permiso al administrador[cite: 18].
-3. En el celular, **▴ Ocultar indicadores** pliega los bloques superiores para dejar más espacio al mapa o a la lista de reportes[cite: 19].
-
----
-
-### Estado del Listado Maestro
-
-* [x] **Tarea 1 — SQL y RLS base:** Cerrada.
-* [x] **Tarea 2 — Autenticación y sesión con Supabase Auth:** Cerrada.
-* [x] **Tarea 3 — Asignación masiva, roles y permisos:** Cerrada.
-* [~] **Tarea 4 — Auditoría de endpoints/funciones y pruebas de privilegios:** En curso — `MapaMonitoreo.jsx`, `PanelTriaje.jsx` y `Dashboard.jsx` actualizados con redibujado del mapa en móvil, colapso de indicadores y botón **Editar** por reporte; pendiente aplicar el SQL en Supabase y probar el flujo completo.
-* [ ] **Tarea 5 — Seguridad HTTP, DNS, entorno, validación y rate limiting**
