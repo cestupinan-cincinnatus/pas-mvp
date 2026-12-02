@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { InsigniaPrioridad } from './Marca.jsx';
 import { META_PRIORIDAD } from '../lib/prioridad.js';
 import {
@@ -39,6 +40,7 @@ function haceCuanto(iso) {
 }
 
 export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccion }) {
+  const nav = useNavigate();
   const [filtroEstado, setFiltroEstado] = useState('todos');
   const [filtroSemaforo, setFiltroSemaforo] = useState('todos');
   const [filtroCanton, setFiltroCanton] = useState('todos');
@@ -68,6 +70,10 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
     setAviso('');
     const res = await avanzarEstado(usuario, r);
     if (!res?.ok && res?.error) setAviso(res.error);
+  };
+
+  const abrirEdicion = (r) => {
+    nav('/reportar', { state: { reporte: r } });
   };
 
   return (
@@ -148,6 +154,8 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
           const puedeAvanzar = Boolean(siguienteEstado(usuario?.rol, r.estado)) && !r.pendienteCreacion;
           const atendido = r.estado === 'atendido';
           const codigoMostrado = etiquetaReporte(r);
+          const usadas = r.edicionesRealizadas ?? 0;
+          const permitidas = r.edicionesPermitidas ?? 3;
 
           return (
             <li
@@ -176,6 +184,16 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
                   <span className="rounded bg-pizarra px-2 py-0.5 font-semibold text-slate-200">
                     {ETIQUETA_ESTADO[r.estado] || r.estado}
                   </span>
+                  {usuario?.rol !== 'admin' && (
+                    <span className="rounded bg-pizarra px-2 py-0.5 font-semibold text-slate-300">
+                      Ediciones: {usadas}/{permitidas}
+                    </span>
+                  )}
+                  {r.solicitudEdicion && (
+                    <span className="rounded bg-amber-900 px-2 py-0.5 font-semibold text-amber-200">
+                      Solicitud pendiente
+                    </span>
+                  )}
                   {!r.sincronizado && (
                     <span className="rounded bg-amber-900 px-2 py-0.5 font-semibold text-amber-300">
                       Pendiente de sincronizar
@@ -184,25 +202,34 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
                 </div>
               </button>
 
-              <div className="flex gap-2 px-3 pb-3">
+              <div className="flex flex-wrap gap-2 px-3 pb-3">
+                <button
+                  type="button"
+                  onClick={() => abrirEdicion(r)}
+                  className="min-h-[42px] rounded-lg bg-white/10 px-3 text-xs font-extrabold text-humo hover:bg-white/20"
+                >
+                  ✎ Editar
+                </button>
+
                 {acc && puedeAvanzar ? (
                   <button
                     type="button"
                     onClick={() => alAvanzar(r)}
-                    className={`min-h-[44px] flex-1 rounded-lg px-3 text-sm font-extrabold transition hover:brightness-110 active:scale-[0.98] ${acc.clase}`}
+                    className={`min-h-[42px] flex-1 rounded-lg px-3 text-xs font-extrabold transition hover:brightness-110 active:scale-[0.98] sm:text-sm ${acc.clase}`}
                   >
                     {acc.texto}
                   </button>
                 ) : (
-                  <span className="flex min-h-[44px] flex-1 items-center justify-center rounded-lg bg-pizarra px-3 text-xs font-semibold text-slate-400">
-                    {r.pendienteCreacion ? 'Sincroniza para cambiar estado' : 'Cerrado (solo admin reabre)'}
+                  <span className="flex min-h-[42px] flex-1 items-center justify-center rounded-lg bg-pizarra px-2 text-xs font-semibold text-slate-400">
+                    {r.pendienteCreacion ? 'Sincroniza para estado' : 'Cerrado (solo admin reabre)'}
                   </span>
                 )}
+
                 {r.telefono && (
                   <a
                     href={`tel:${r.telefono}`}
                     aria-label={`Llamar a ${r.contacto || codigoMostrado}`}
-                    className="flex min-h-[44px] w-12 items-center justify-center rounded-lg bg-pizarra text-lg hover:bg-pizarra-600"
+                    className="flex min-h-[42px] w-11 items-center justify-center rounded-lg bg-pizarra text-base hover:bg-pizarra-600"
                   >
                     📞
                   </a>

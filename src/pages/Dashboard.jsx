@@ -20,7 +20,7 @@ import PanelAdmin from '../components/PanelAdmin.jsx';
 function Kpi({ titulo, valor, color, texto = 'text-white', sub }) {
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-3 py-2" style={{ background: color }}>
-      <div className={`text-3xl font-black leading-none tabular-nums sm:text-4xl ${texto}`}>{valor}</div>
+      <div className={`text-2xl font-black leading-none tabular-nums sm:text-4xl ${texto}`}>{valor}</div>
       <div className={`min-w-0 leading-tight ${texto}`}>
         <div className="truncate text-xs font-extrabold uppercase tracking-wide sm:text-sm">{titulo}</div>
         <div className="hidden truncate text-[11px] opacity-90 sm:block">{sub}</div>
@@ -41,7 +41,8 @@ export default function Dashboard() {
   const [capas, setCapas] = useState({ cantones: true, lluvia: true, reportes: true });
   const [seleccionId, setSeleccionId] = useState(null);
   const [adminAbierto, setAdminAbierto] = useState(false);
-  const [vistaMovil, setVistaMovil] = useState('mapa'); // en móvil: mapa | reportes
+  const [vistaMovil, setVistaMovil] = useState('mapa'); // mapa | reportes
+  const [ocultarPanelSuperior, setOcultarPanelSuperior] = useState(false);
   const [enLinea, setEnLinea] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
 
   const kpis = useMemo(() => calcularKpis(reportes), [reportes]);
@@ -83,11 +84,10 @@ export default function Dashboard() {
 
   return (
     <div className="flex min-h-dvh flex-col bg-pizarra text-humo lg:h-dvh lg:overflow-hidden">
-      {/* Barra superior */}
       <header className="shrink-0 border-b border-white/10 bg-pizarra">
         <div className="flex flex-wrap items-center gap-2 px-3 py-2">
           <div className="flex items-center gap-2">
-            <LogoPAS tamano={36} />
+            <LogoPAS tamano={34} />
             <NombrePAS subtitulo={false} />
           </div>
           <div className="hidden text-xs font-semibold uppercase tracking-widest text-cian-claro md:block">
@@ -95,7 +95,13 @@ export default function Dashboard() {
           </div>
 
           <div className="ml-auto flex flex-wrap items-center gap-1.5 sm:gap-2">
-            <InsigniaModoDatos modo={clima.modo} />
+            <button
+              type="button"
+              onClick={() => setOcultarPanelSuperior((v) => !v)}
+              className="min-h-[36px] rounded-xl bg-pizarra-700 px-2.5 text-xs font-bold text-cian-claro hover:bg-pizarra-600 lg:hidden"
+            >
+              {ocultarPanelSuperior ? '▾ Mostrar indicadores' : '▴ Ocultar indicadores'}
+            </button>
 
             <span
               className={`rounded-full px-2.5 py-1 text-xs font-bold ${
@@ -109,7 +115,7 @@ export default function Dashboard() {
               type="button"
               onClick={manejarSincronizar}
               disabled={estadoSync.sincronizando || !enLinea || totalPendientes === 0}
-              className={`min-h-[38px] rounded-xl px-3 text-xs font-extrabold transition sm:text-sm ${
+              className={`min-h-[36px] rounded-xl px-3 text-xs font-extrabold transition sm:text-sm ${
                 estadoSync.rechazadas > 0
                   ? 'bg-critico text-white hover:brightness-110'
                   : totalPendientes > 0
@@ -122,61 +128,64 @@ export default function Dashboard() {
                 : estadoSync.rechazadas > 0
                   ? `Reintentar (${estadoSync.rechazadas})`
                   : estadoSync.pendientes > 0
-                    ? `Sincronizar ahora (${estadoSync.pendientes})`
+                    ? `Sincronizar (${estadoSync.pendientes})`
                     : 'Sincronizado'}
             </button>
 
-            <span className="rounded-lg bg-pizarra-700 px-2.5 py-1.5 text-xs sm:text-sm">
-              <b>{usuario?.nombre}</b> · <span className="text-cian-claro">{ETIQUETA_ROL[usuario?.rol]}</span>
-            </span>
+            {!ocultarPanelSuperior && (
+              <>
+                <InsigniaModoDatos modo={clima.modo} />
+                <span className="rounded-lg bg-pizarra-700 px-2.5 py-1 text-xs sm:text-sm">
+                  <b>{usuario?.nombre}</b> · <span className="text-cian-claro">{ETIQUETA_ROL[usuario?.rol]}</span>
+                </span>
+                {esAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setAdminAbierto(true)}
+                    className="min-h-[36px] rounded-xl bg-pizarra-700 px-3 text-xs font-bold hover:bg-pizarra-600 sm:text-sm"
+                  >
+                    ⚙ Administración
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={salir}
+                  className="min-h-[36px] rounded-xl bg-white/10 px-3 text-xs font-bold hover:bg-white/20 sm:text-sm"
+                >
+                  Cerrar sesión
+                </button>
+              </>
+            )}
+          </div>
+        </div>
 
-            {esAdmin && (
+        {!ocultarPanelSuperior && (
+          <div className="flex flex-wrap items-stretch gap-2 px-3 pb-2.5">
+            <div className="grid min-w-0 flex-1 grid-cols-2 gap-1.5 sm:gap-2 lg:grid-cols-4">
+              <Kpi titulo="Críticos" valor={kpis.criticos} color="#DC2626" sub="Atención inmediata" />
+              <Kpi titulo="Urgentes" valor={kpis.urgentes} color="#D97706" sub="Atención prioritaria" />
+              <Kpi titulo="Preventivos" valor={kpis.preventivos} color="#16A34A" sub="Monitoreo" />
+              <Kpi titulo="Atendidos" valor={kpis.atendidos} color="#0284C7" sub="Casos cerrados" />
+            </div>
+
+            <div className="grid w-full grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:gap-2">
+              <Link to="/reportar" className="btn-primario !min-h-[44px] !px-3 !text-sm sm:!min-h-[50px]">
+                ＋ Nuevo reporte
+              </Link>
               <button
                 type="button"
-                onClick={() => setAdminAbierto(true)}
-                className="min-h-[38px] rounded-xl bg-pizarra-700 px-3 text-xs font-bold hover:bg-pizarra-600 sm:text-sm"
+                onClick={() => setVistaMovil('reportes')}
+                className="btn-claro !min-h-[44px] !px-3 !text-sm lg:hidden"
               >
-                ⚙ Administración
+                {esAdmin ? `Todos los reportes (${reportes.length})` : `Mis reportes (${reportes.length})`}
               </button>
-            )}
-
-            <button
-              type="button"
-              onClick={salir}
-              className="min-h-[38px] rounded-xl bg-white/10 px-3 text-xs font-bold hover:bg-white/20 sm:text-sm"
-            >
-              Cerrar sesión
-            </button>
+              <Link to="/comunidad" className="btn-claro col-span-2 !min-h-[42px] !px-3 !text-sm sm:col-span-1 sm:!min-h-[50px]">
+                Hub Ciudadano
+              </Link>
+            </div>
           </div>
-        </div>
+        )}
 
-        {/* KPIs y acciones principales */}
-        <div className="flex flex-wrap items-stretch gap-2 px-3 pb-2.5">
-          <div className="grid min-w-0 flex-1 grid-cols-2 gap-1.5 sm:gap-2 lg:grid-cols-4">
-            <Kpi titulo="Críticos" valor={kpis.criticos} color="#DC2626" sub="Atención inmediata" />
-            <Kpi titulo="Urgentes" valor={kpis.urgentes} color="#D97706" sub="Atención prioritaria" />
-            <Kpi titulo="Preventivos" valor={kpis.preventivos} color="#16A34A" sub="Monitoreo" />
-            <Kpi titulo="Atendidos" valor={kpis.atendidos} color="#0284C7" sub="Casos cerrados" />
-          </div>
-
-          <div className="grid w-full grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:gap-2">
-            <Link to="/reportar" className="btn-primario !min-h-[46px] !px-3 !text-sm sm:!min-h-[52px]">
-              ＋ Nuevo reporte
-            </Link>
-            <button
-              type="button"
-              onClick={() => setVistaMovil('reportes')}
-              className="btn-claro !min-h-[46px] !px-3 !text-sm lg:hidden"
-            >
-              {esAdmin ? `Todos los reportes (${reportes.length})` : `Mis reportes (${reportes.length})`}
-            </button>
-            <Link to="/comunidad" className="btn-claro col-span-2 !min-h-[44px] !px-3 !text-sm sm:col-span-1 sm:!min-h-[52px]">
-              Hub Ciudadano
-            </Link>
-          </div>
-        </div>
-
-        {/* Selector móvil mapa / reportes */}
         <div className="grid grid-cols-2 gap-1 border-t border-white/10 p-1.5 lg:hidden">
           {[
             ['mapa', '🗺 Mapa'],
@@ -186,7 +195,7 @@ export default function Dashboard() {
               key={k}
               type="button"
               onClick={() => setVistaMovil(k)}
-              className={`min-h-[42px] rounded-lg text-sm font-bold ${
+              className={`min-h-[40px] rounded-lg text-sm font-bold ${
                 vistaMovil === k ? 'bg-cian text-white' : 'bg-pizarra-700 text-slate-300'
               }`}
             >
@@ -196,10 +205,9 @@ export default function Dashboard() {
         </div>
       </header>
 
-      {/* Cuerpo: mapa 70% + panel de reportes 30% */}
       <main className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <section
-          className={`relative min-h-[62dvh] min-w-0 flex-1 lg:min-h-0 lg:basis-[70%] ${
+          className={`relative min-h-[70dvh] min-w-0 flex-1 lg:min-h-0 lg:basis-[70%] ${
             vistaMovil === 'mapa' ? 'flex flex-col' : 'hidden'
           } lg:block`}
         >
@@ -211,9 +219,9 @@ export default function Dashboard() {
             capas={capas}
             seleccionId={seleccionId}
             onSeleccion={setSeleccionId}
+            visible={vistaMovil === 'mapa'}
           />
 
-          {/* Control de capas */}
           <div className="absolute left-2.5 top-2.5 z-[1000] w-48 rounded-xl bg-pizarra/95 p-2.5 text-humo shadow-2xl ring-1 ring-white/10 sm:left-3 sm:top-3 sm:w-52 sm:p-3">
             <div className="mb-1 text-xs font-extrabold uppercase tracking-widest text-cian-claro">Capas</div>
             {[
@@ -242,7 +250,6 @@ export default function Dashboard() {
             )}
           </div>
 
-          {/* Timeline */}
           <div className="pointer-events-none absolute inset-x-2.5 bottom-6 z-[1000] mx-auto max-w-3xl sm:inset-x-3 sm:bottom-8">
             <TimelineWRF pasos={clima.wrf?.pasos} paso={paso} setPaso={setPaso} deshabilitado={!clima.wrf} />
           </div>
