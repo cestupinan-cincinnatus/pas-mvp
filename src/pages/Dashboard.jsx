@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth, ETIQUETA_ROL } from '../lib/auth.js';
-import { calcularKpis, marcarSincronizados, useReportes } from '../lib/reportes.js';
+import {
+  calcularKpis,
+  reintentarRechazados,
+  sincronizarCola,
+  useEstadoReportes,
+  useReportes,
+} from '../lib/reportes.js';
 import { useDatosClima } from '../lib/useDatosClima.js';
 import { useUmbral } from '../lib/umbral.js';
 import { maximoPaso } from '../lib/wrf.js';
@@ -13,11 +19,11 @@ import PanelAdmin from '../components/PanelAdmin.jsx';
 
 function Kpi({ titulo, valor, color, texto = 'text-white', sub }) {
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-3 rounded-xl px-3 py-2.5" style={{ background: color }}>
-      <div className={`text-4xl font-black leading-none tabular-nums ${texto}`}>{valor}</div>
+    <div className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-3 py-2" style={{ background: color }}>
+      <div className={`text-3xl font-black leading-none tabular-nums sm:text-4xl ${texto}`}>{valor}</div>
       <div className={`min-w-0 leading-tight ${texto}`}>
-        <div className="truncate text-sm font-extrabold uppercase tracking-wide">{titulo}</div>
-        <div className="truncate text-[11px] opacity-90">{sub}</div>
+        <div className="truncate text-xs font-extrabold uppercase tracking-wide sm:text-sm">{titulo}</div>
+        <div className="hidden truncate text-[11px] opacity-90 sm:block">{sub}</div>
       </div>
     </div>
   );
@@ -27,6 +33,7 @@ export default function Dashboard() {
   const { usuario, cerrarSesion } = useAuth();
   const nav = useNavigate();
   const reportes = useReportes();
+  const estadoSync = useEstadoReportes();
   const clima = useDatosClima();
   const [umbral, setUmbral] = useUmbral();
 
@@ -34,81 +41,168 @@ export default function Dashboard() {
   const [capas, setCapas] = useState({ cantones: true, lluvia: true, reportes: true });
   const [seleccionId, setSeleccionId] = useState(null);
   const [adminAbierto, setAdminAbierto] = useState(false);
-  const [vistaMovil, setVistaMovil] = useState('mapa'); // en móvil: mapa | casos
+  const [vistaMovil, setVistaMovil] = useState('mapa'); // en móvil: mapa | reportes
   const [enLinea, setEnLinea] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
 
   const kpis = useMemo(() => calcularKpis(reportes), [reportes]);
-  const pendientesSync = reportes.filter((r) => !r.sincronizado).length;
   const esAdmin = usuario?.rol === 'admin';
+  const totalPendientes = estadoSync.pendientes + estadoSync.rechazadas;
 
-  // Simulación de sincronización al recuperar conexión
   useEffect(() => {
-    const on = () => { setEnLinea(true); setTimeout(marcarSincronizados, 1200); };
+    const on = () => setEnLinea(true);
     const off = () => setEnLinea(false);
     window.addEventListener('online', on);
     window.addEventListener('offline', off);
-    if (navigator.onLine) marcarSincronizados();
-    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
+    return () => {
+      window.removeEventListener('online', on);
+      window.removeEventListener('offline', off);
+    };
   }, []);
 
   const maxMm = useMemo(() => (clima.wrf ? maximoPaso(clima.wrf, paso) : 0), [clima.wrf, paso]);
 
   const alternarCapa = (k) => setCapas((c) => ({ ...c, [k]: !c[k] }));
 
-  const salir = async () => { await cerrarSesion(); nav('/login', { replace: true }); };
+  const salir = async () => {
+    await cerrarSesion();
+    nav('/login', { replace: true });
+  };
 
-  const seleccionar = (id) => { setSeleccionId(id); setVistaMovil('mapa'); };
+  const seleccionar = (id) => {
+    setSeleccionId(id);
+    setVistaMovil('mapa');
+  };
+
+  const manejarSincronizar = async () => {
+    if (estadoSync.rechazadas > 0) {
+      await reintentarRechazados();
+      return;
+    }
+    await sincronizarCola();
+  };
 
   return (
-    <div className="flex h-full flex-col bg-pizarra text-humo">
+    <div className="flex min-h-dvh flex-col bg-pizarra text-humo lg:h-dvh lg:overflow-hidden">
       {/* Barra superior */}
       <header className="shrink-0 border-b border-white/10 bg-pizarra">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2.5">
-          <div className="flex items-center gap-2.5">
-            <LogoPAS tamano={40} />
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+          <div className="flex items-center gap-2">
+            <LogoPAS tamano={36} />
             <NombrePAS subtitulo={false} />
           </div>
-          <div className="hidden text-xs font-semibold uppercase tracking-widest text-cian-claro md:block">Centro de Monitoreo</div>
+          <div className="hidden text-xs font-semibold uppercase tracking-widest text-cian-claro md:block">
+            Centro de Monitoreo
+          </div>
 
-          <div className="ml-auto flex flex-wrap items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center gap-1.5 sm:gap-2">
             <InsigniaModoDatos modo={clima.modo} />
-            <span className={`rounded-full px-3 py-1 text-xs font-bold ${enLinea ? 'bg-slate-700 text-slate-200' : 'bg-amber-900 text-amber-200'}`}>
-              {enLinea ? 'En línea' : 'Sin conexión'}{pendientesSync > 0 ? ` · ${pendientesSync} por sincronizar` : ''}
+
+            <span
+              className={`rounded-full px-2.5 py-1 text-xs font-bold ${
+                enLinea ? 'bg-slate-700 text-slate-200' : 'bg-amber-900 text-amber-200'
+              }`}
+            >
+              {enLinea ? 'En línea' : 'Sin conexión'}
             </span>
-            <span className="rounded-lg bg-pizarra-700 px-3 py-1.5 text-sm">
-              <b>{usuario.nombre}</b> · <span className="text-cian-claro">{ETIQUETA_ROL[usuario.rol]}</span>
+
+            <button
+              type="button"
+              onClick={manejarSincronizar}
+              disabled={estadoSync.sincronizando || !enLinea || totalPendientes === 0}
+              className={`min-h-[38px] rounded-xl px-3 text-xs font-extrabold transition sm:text-sm ${
+                estadoSync.rechazadas > 0
+                  ? 'bg-critico text-white hover:brightness-110'
+                  : totalPendientes > 0
+                    ? 'bg-urgente text-white hover:brightness-110'
+                    : 'bg-pizarra-700 text-slate-300 disabled:opacity-60'
+              }`}
+            >
+              {estadoSync.sincronizando
+                ? 'Sincronizando…'
+                : estadoSync.rechazadas > 0
+                  ? `Reintentar (${estadoSync.rechazadas})`
+                  : estadoSync.pendientes > 0
+                    ? `Sincronizar ahora (${estadoSync.pendientes})`
+                    : 'Sincronizado'}
+            </button>
+
+            <span className="rounded-lg bg-pizarra-700 px-2.5 py-1.5 text-xs sm:text-sm">
+              <b>{usuario?.nombre}</b> · <span className="text-cian-claro">{ETIQUETA_ROL[usuario?.rol]}</span>
             </span>
+
             {esAdmin && (
-              <button type="button" onClick={() => setAdminAbierto(true)} className="min-h-[44px] rounded-xl bg-pizarra-700 px-4 text-sm font-bold hover:bg-pizarra-600">⚙ Administración</button>
+              <button
+                type="button"
+                onClick={() => setAdminAbierto(true)}
+                className="min-h-[38px] rounded-xl bg-pizarra-700 px-3 text-xs font-bold hover:bg-pizarra-600 sm:text-sm"
+              >
+                ⚙ Administración
+              </button>
             )}
-            <button type="button" onClick={salir} className="min-h-[44px] rounded-xl bg-white/10 px-4 text-sm font-bold hover:bg-white/20">Cerrar sesión</button>
+
+            <button
+              type="button"
+              onClick={salir}
+              className="min-h-[38px] rounded-xl bg-white/10 px-3 text-xs font-bold hover:bg-white/20 sm:text-sm"
+            >
+              Cerrar sesión
+            </button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-stretch gap-2 px-3 pb-3">
-          <div className="grid min-w-0 flex-1 grid-cols-2 gap-2 lg:grid-cols-4">
+        {/* KPIs y acciones principales */}
+        <div className="flex flex-wrap items-stretch gap-2 px-3 pb-2.5">
+          <div className="grid min-w-0 flex-1 grid-cols-2 gap-1.5 sm:gap-2 lg:grid-cols-4">
             <Kpi titulo="Críticos" valor={kpis.criticos} color="#DC2626" sub="Atención inmediata" />
             <Kpi titulo="Urgentes" valor={kpis.urgentes} color="#D97706" sub="Atención prioritaria" />
             <Kpi titulo="Preventivos" valor={kpis.preventivos} color="#16A34A" sub="Monitoreo" />
             <Kpi titulo="Atendidos" valor={kpis.atendidos} color="#0284C7" sub="Casos cerrados" />
           </div>
-          <div className="flex w-full gap-2 sm:w-auto">
-            <Link to="/reportar" className="btn-primario flex-1 !min-h-[56px] sm:flex-none">＋ Formulario de campo</Link>
-            <Link to="/comunidad" className="btn-claro flex-1 !min-h-[56px] sm:flex-none">Hub Ciudadano</Link>
+
+          <div className="grid w-full grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:gap-2">
+            <Link to="/reportar" className="btn-primario !min-h-[46px] !px-3 !text-sm sm:!min-h-[52px]">
+              ＋ Nuevo reporte
+            </Link>
+            <button
+              type="button"
+              onClick={() => setVistaMovil('reportes')}
+              className="btn-claro !min-h-[46px] !px-3 !text-sm lg:hidden"
+            >
+              {esAdmin ? `Todos los reportes (${reportes.length})` : `Mis reportes (${reportes.length})`}
+            </button>
+            <Link to="/comunidad" className="btn-claro col-span-2 !min-h-[44px] !px-3 !text-sm sm:col-span-1 sm:!min-h-[52px]">
+              Hub Ciudadano
+            </Link>
           </div>
         </div>
 
-        {/* Selector móvil mapa/casos */}
+        {/* Selector móvil mapa / reportes */}
         <div className="grid grid-cols-2 gap-1 border-t border-white/10 p-1.5 lg:hidden">
-          {[['mapa', '🗺 Mapa'], ['casos', `📋 Casos (${reportes.length})`]].map(([k, t]) => (
-            <button key={k} type="button" onClick={() => setVistaMovil(k)} className={`min-h-[44px] rounded-lg text-sm font-bold ${vistaMovil === k ? 'bg-cian text-white' : 'bg-pizarra-700 text-slate-300'}`}>{t}</button>
+          {[
+            ['mapa', '🗺 Mapa'],
+            ['reportes', `${esAdmin ? '📋 Reportes' : '📋 Mis reportes'} (${reportes.length})`],
+          ].map(([k, t]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setVistaMovil(k)}
+              className={`min-h-[42px] rounded-lg text-sm font-bold ${
+                vistaMovil === k ? 'bg-cian text-white' : 'bg-pizarra-700 text-slate-300'
+              }`}
+            >
+              {t}
+            </button>
           ))}
         </div>
       </header>
 
-      {/* Cuerpo: mapa 70% + panel 30% */}
-      <main className="flex min-h-0 flex-1">
-        <section className={`relative min-w-0 flex-1 lg:basis-[70%] ${vistaMovil === 'mapa' ? 'block' : 'hidden'} lg:block`}>
+      {/* Cuerpo: mapa 70% + panel de reportes 30% */}
+      <main className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        <section
+          className={`relative min-h-[62dvh] min-w-0 flex-1 lg:min-h-0 lg:basis-[70%] ${
+            vistaMovil === 'mapa' ? 'flex flex-col' : 'hidden'
+          } lg:block`}
+        >
           <MapaMonitoreo
             wrf={clima.wrf}
             cantones={clima.cantones}
@@ -120,37 +214,57 @@ export default function Dashboard() {
           />
 
           {/* Control de capas */}
-          <div className="absolute left-3 top-3 z-[1000] w-52 rounded-xl bg-pizarra/95 p-3 text-humo shadow-2xl ring-1 ring-white/10">
-            <div className="mb-1.5 text-xs font-extrabold uppercase tracking-widest text-cian-claro">Capas</div>
+          <div className="absolute left-2.5 top-2.5 z-[1000] w-48 rounded-xl bg-pizarra/95 p-2.5 text-humo shadow-2xl ring-1 ring-white/10 sm:left-3 sm:top-3 sm:w-52 sm:p-3">
+            <div className="mb-1 text-xs font-extrabold uppercase tracking-widest text-cian-claro">Capas</div>
             {[
               ['cantones', 'Límites cantonales'],
               ['lluvia', 'Pronóstico WRF'],
               ['reportes', 'Reportes PAS'],
             ].map(([k, t]) => (
-              <label key={k} className="flex min-h-[40px] cursor-pointer items-center gap-2.5 text-sm font-semibold">
-                <input type="checkbox" checked={capas[k]} onChange={() => alternarCapa(k)} className="h-5 w-5 accent-sky-500" />
+              <label key={k} className="flex min-h-[36px] cursor-pointer items-center gap-2 text-xs font-semibold sm:min-h-[40px] sm:text-sm">
+                <input
+                  type="checkbox"
+                  checked={capas[k]}
+                  onChange={() => alternarCapa(k)}
+                  className="h-4 w-4 accent-sky-500 sm:h-5 sm:w-5"
+                />
                 {t}
               </label>
             ))}
             {clima.wrf && capas.lluvia && (
-              <div className={`mt-1.5 rounded-lg px-2 py-1 text-xs font-bold ${maxMm >= umbral ? 'bg-critico text-white' : 'bg-pizarra-700 text-slate-200'}`}>
+              <div
+                className={`mt-1.5 rounded-lg px-2 py-1 text-xs font-bold ${
+                  maxMm >= umbral ? 'bg-critico text-white' : 'bg-pizarra-700 text-slate-200'
+                }`}
+              >
                 Máx. del bloque: {maxMm.toFixed(1)} mm/3 h{maxMm >= umbral ? ' · ALERTA' : ''}
               </div>
             )}
           </div>
 
           {/* Timeline */}
-          <div className="pointer-events-none absolute inset-x-3 bottom-8 z-[1000] mx-auto max-w-3xl">
+          <div className="pointer-events-none absolute inset-x-2.5 bottom-6 z-[1000] mx-auto max-w-3xl sm:inset-x-3 sm:bottom-8">
             <TimelineWRF pasos={clima.wrf?.pasos} paso={paso} setPaso={setPaso} deshabilitado={!clima.wrf} />
           </div>
         </section>
 
-        <aside className={`min-h-0 w-full border-l border-white/10 lg:block lg:w-auto lg:basis-[30%] lg:min-w-[320px] lg:max-w-[460px] ${vistaMovil === 'casos' ? 'block' : 'hidden'}`}>
-          <PanelTriaje reportes={reportes} seleccionId={seleccionId} onSeleccion={seleccionar} />
+        <aside
+          className={`min-h-0 w-full flex-1 border-t border-white/10 lg:block lg:w-auto lg:flex-none lg:basis-[30%] lg:min-w-[340px] lg:max-w-[460px] lg:border-l lg:border-t-0 ${
+            vistaMovil === 'reportes' ? 'flex flex-col' : 'hidden'
+          }`}
+        >
+          <PanelTriaje usuario={usuario} reportes={reportes} seleccionId={seleccionId} onSeleccion={seleccionar} />
         </aside>
       </main>
 
-      {esAdmin && <PanelAdmin abierto={adminAbierto} onCerrar={() => setAdminAbierto(false)} umbral={umbral} setUmbral={setUmbral} />}
+      {esAdmin && (
+        <PanelAdmin
+          abierto={adminAbierto}
+          onCerrar={() => setAdminAbierto(false)}
+          umbral={umbral}
+          setUmbral={setUmbral}
+        />
+      )}
     </div>
   );
 }
