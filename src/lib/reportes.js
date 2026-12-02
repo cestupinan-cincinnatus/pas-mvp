@@ -1,110 +1,510 @@
-// Almacén de reportes en localStorage (soporte offline) con suscripción reactiva.
+// Reportes sobre Supabase (public.reportes) con cola offline en localStorage.
+// - La fuente de verdad es el servidor. Sin señal, las creaciones y ediciones se guardan en la cola
+//   y se envían en orden (FIFO) al volver la conexión.
+// - Las ediciones del mismo reporte se fusionan en una sola (cuenta como 1 edición en el servidor).
+// - Prioridad, código y contadores de ediciones los fija el servidor (triggers SQL).
 import { useSyncExternalStore } from 'react';
+import { supabase } from './supabase.js';
 import { calcularPrioridadPAS, META_PRIORIDAD } from './prioridad.js';
+import { guardarFoto, leerFoto, borrarFoto, dataUrlABlob } from './fotosOffline.js';
 
-const CLAVE = 'pas.reportes.v1';
-const listeners = new Set();
-let cache = null;
+const CLAVE_COLA = 'pas.cola.v1'; // NO se borra al cerrar sesión: son datos pendientes de enviar
+const BUCKET = 'reportes-fotos';
+const MSG_SIN_RED = 'Sin conexión. Inténtalo de nuevo cuando tengas señal.';
 
-const hace = (min) => new Date(Date.now() - min * 60000).toISOString();
+// camelCase (JS) -> snake_case (columnas de public.reportes). Solo campos de contenido.
+const CAMPOS = {
+  canton: 'canton',
+  sector: 'sector',
+  lat: 'lat',
+  lon: 'lon',
+  contacto: 'contacto',
+  telefono: 'telefono',
+  personas: 'personas',
+  nivelAgua: 'nivel_agua',
+  estadoVivienda: 'estado_vivienda',
+  personasAtrapadas: 'personas_atrapadas',
+  vulnerables: 'vulnerables',
+};
+const ORDEN_VULNERABLES = ['mayores', 'ninos', 'discapacidad', 'embarazadas'];
 
-function semilla() {
-  const base = [
-    { id: 'PAS-0001', canton: 'Guayaquil', sector: 'Guasmo Sur', lat: -2.2486, lon: -79.8998, contacto: 'María Quimí', telefono: '0991234501', personas: 6, nivelAgua: 'mayor_1m', estadoVivienda: 'dano_parcial', vulnerables: ['ninos', 'mayores'], personasAtrapadas: false, estado: 'pendiente', creado: hace(95) },
-    { id: 'PAS-0002', canton: 'Babahoyo', sector: 'Barreiro', lat: -1.8071, lon: -79.5298, contacto: 'José Cedeño', telefono: '0987654302', personas: 4, nivelAgua: 'dentro_vivienda', estadoVivienda: 'dano_parcial', vulnerables: ['mayores'], personasAtrapadas: false, estado: 'en_atencion', creado: hace(70) },
-    { id: 'PAS-0003', canton: 'Daule', sector: 'La Aurora', lat: -1.8763, lon: -79.9712, contacto: 'Rosa Macías', telefono: '0993332203', personas: 5, nivelAgua: 'dentro_vivienda', estadoVivienda: 'dano_parcial', vulnerables: [], personasAtrapadas: false, estado: 'pendiente', creado: hace(52) },
-    { id: 'PAS-0004', canton: 'Durán', sector: 'Primavera 1', lat: -2.1623, lon: -79.8201, contacto: 'Luis Vera', telefono: '0985551104', personas: 3, nivelAgua: 'dentro_vivienda', estadoVivienda: 'sin_dano', vulnerables: [], personasAtrapadas: false, estado: 'pendiente', creado: hace(38) },
-    { id: 'PAS-0005', canton: 'Milagro', sector: 'Barrio Los Ceibos', lat: -2.1296, lon: -79.5934, contacto: 'Carmen Ruiz', telefono: '0996667705', personas: 2, nivelAgua: 'patio_calle', estadoVivienda: 'sin_dano', vulnerables: [], personasAtrapadas: false, estado: 'pendiente', creado: hace(25) },
-    { id: 'PAS-0006', canton: 'Samborondón', sector: 'La Puntilla (sector bajo)', lat: -2.1342, lon: -79.8663, contacto: 'Pedro Alvarado', telefono: '0982228806', personas: 4, nivelAgua: 'patio_calle', estadoVivienda: 'sin_dano', vulnerables: [], personasAtrapadas: false, estado: 'pendiente', creado: hace(12) },
-  ];
-  // Reglas: 2 rojos (0001 y uno con colapso) — ajustamos 0002 a colapso/atrapados para tener 2 rojos reales.
-  base[1] = { ...base[1], nivelAgua: 'dentro_vivienda', estadoVivienda: 'colapso', personasAtrapadas: true, vulnerables: ['mayores'] };
-  // 2 amarillos: 0003 y 0004. 2 verdes: 0005 y 0006.
-  return base.map((r) => ({ ...r, prioridad: calcularPrioridadPAS({ ...r, tieneVulnerables: r.vulnerables.length > 0 }), sincronizado: true, foto: null }));
+// ---------- Utilidades ----------
+function uuid() {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
+  const b = new Uint8Array(16);
+  crypto.getRandomValues(b);
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
-function cargar() {
-  if (cache) return cache;
-  try {
-    const crudo = localStorage.getItem(CLAVE);
-    if (crudo) {
-      cache = JSON.parse(crudo);
-      return cache;
-    }
-  } catch (_) { /* ignora */ }
-  cache = semilla();
-  guardar(cache, false);
-  return cache;
+const sinRed = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+
+// 'red' (reintentar luego) | 'sesion' (reintentar luego) | 'rechazo' (el servidor dijo que no)
+function clasificar(error, status) {
+  const msg = String(error?.message || '');
+  const code = String(error?.code || '');
+  if (status === 401 || code === 'PGRST301' || /jwt/i.test(msg)) return 'sesion';
+  if (sinRed() || status === 0 || status === 408 || status === 429 || status >= 500) return 'red';
+  if (!code && /fetch|network|load failed|timeout|abort/i.test(msg)) return 'red';
+  return 'rechazo';
 }
 
-function guardar(lista, avisar = true) {
-  cache = lista;
+function mensajeError(error, status) {
+  const c = clasificar(error, status);
+  if (c === 'red') return MSG_SIN_RED;
+  if (c === 'sesion') return 'Tu sesión expiró. Vuelve a iniciar sesión.';
+  const code = String(error?.code || '');
+  const msg = String(error?.message || '');
+  if (code === 'PGRST116') return 'El reporte no existe o ya no tienes permiso para modificarlo.';
+  if (/row-level security|permission denied/i.test(msg)) return 'No tienes permiso para esta operación.';
+  if (code === '23514') return 'Los datos del reporte no son válidos.';
+  return msg || 'No se pudo completar la operación.';
+}
+
+export const normalizarVulnerables = (v) => ORDEN_VULNERABLES.filter((k) => (v || []).includes(k));
+
+export function normalizarDatos(d) {
+  return {
+    canton: String(d.canton ?? '').trim(),
+    sector: String(d.sector ?? '').trim(),
+    lat: Number(d.lat),
+    lon: Number(d.lon),
+    contacto: String(d.contacto ?? '').trim(),
+    telefono: String(d.telefono ?? '').trim(),
+    personas: Math.trunc(Number(d.personas)),
+    nivelAgua: d.nivelAgua,
+    estadoVivienda: d.estadoVivienda,
+    personasAtrapadas: d.personasAtrapadas === true,
+    vulnerables: normalizarVulnerables(d.vulnerables),
+  };
+}
+
+/** Campos que realmente cambian entre el reporte actual y los datos nuevos del formulario. */
+export function diffContenido(actual, cambios) {
+  const a = normalizarDatos(actual);
+  const b = normalizarDatos(cambios);
+  const patch = {};
+  Object.keys(CAMPOS).forEach((k) => {
+    const x = k === 'vulnerables' ? a[k].join('|') : a[k];
+    const y = k === 'vulnerables' ? b[k].join('|') : b[k];
+    if (x !== y) patch[k] = b[k];
+  });
+  return patch;
+}
+
+function aFila(obj) {
+  const fila = {};
+  Object.keys(obj).forEach((k) => {
+    if (CAMPOS[k]) fila[CAMPOS[k]] = obj[k];
+  });
+  return fila;
+}
+
+function desdeFila(f) {
+  return {
+    id: f.id,
+    codigo: f.codigo,
+    canton: f.canton,
+    sector: f.sector,
+    lat: f.lat,
+    lon: f.lon,
+    contacto: f.contacto,
+    telefono: f.telefono,
+    personas: f.personas,
+    nivelAgua: f.nivel_agua,
+    estadoVivienda: f.estado_vivienda,
+    personasAtrapadas: f.personas_atrapadas === true,
+    vulnerables: f.vulnerables || [],
+    prioridad: f.prioridad,
+    estado: f.estado,
+    fotoUrl: f.foto_url,
+    creado: f.creado,
+    creadoPor: f.creado_por,
+    edicionHabilitada: f.edicion_habilitada,
+    edicionesRealizadas: f.ediciones_realizadas,
+    edicionesPermitidas: f.ediciones_permitidas,
+    solicitudEdicion: f.solicitud_edicion,
+    solicitudMotivo: f.solicitud_motivo,
+    solicitudEn: f.solicitud_en,
+    idCliente: f.id_cliente,
+    sincronizado: true,
+  };
+}
+
+const prioridadDe = (d) => calcularPrioridadPAS({ ...d, tieneVulnerables: (d.vulnerables || []).length > 0 });
+
+// ---------- Cola local ----------
+function leerCola() {
   try {
-    localStorage.setItem(CLAVE, JSON.stringify(lista));
-  } catch (_) {
-    // Cuota llena (fotos): reintenta sin fotos antiguas.
-    try {
-      const liviana = lista.map((r, i) => (i < lista.length - 3 ? { ...r, foto: null } : r));
-      localStorage.setItem(CLAVE, JSON.stringify(liviana));
-      cache = liviana;
-    } catch (_) { /* ignora */ }
+    const p = JSON.parse(localStorage.getItem(CLAVE_COLA) || '[]');
+    return Array.isArray(p) ? p : [];
+  } catch {
+    return [];
   }
-  if (avisar) listeners.forEach((l) => l());
+}
+// Puede lanzar si el almacenamiento está lleno: el llamador lo maneja.
+const mutarCola = (fn) => localStorage.setItem(CLAVE_COLA, JSON.stringify(fn(leerCola())));
+const quitarDeCola = (clave) => mutarCola((c) => c.filter((i) => i.clave !== clave));
+const marcarError = (clave, error) => mutarCola((c) => c.map((i) => (i.clave === clave ? { ...i, error } : i)));
+
+// Reporte "virtual" para mostrar una creación que aún no llegó al servidor.
+function itemAReporte(i) {
+  return {
+    id: `tmp-${i.idCliente}`,
+    codigo: null,
+    ...i.datos,
+    prioridad: prioridadDe(i.datos),
+    estado: 'pendiente',
+    fotoUrl: null,
+    tieneFotoLocal: i.tieneFoto,
+    creado: i.ts,
+    creadoPor: i.uid,
+    edicionHabilitada: true,
+    edicionesRealizadas: 0,
+    edicionesPermitidas: 3,
+    solicitudEdicion: false,
+    solicitudMotivo: null,
+    solicitudEn: null,
+    idCliente: i.idCliente,
+    sincronizado: false,
+    pendienteCreacion: true,
+  };
+}
+
+function conParche(r, patch) {
+  const m = { ...r, ...patch };
+  m.prioridad = prioridadDe(m);
+  m.sincronizado = false;
+  return m;
+}
+
+// ---------- Estado del almacén ----------
+const listeners = new Set();
+let usuarioActual = null; // { id, rol }
+let servidor = [];
+let cargando = false;
+let listo = false;
+let errorCarga = '';
+let sincronizando = false;
+let snapLista = [];
+let snapCola = [];
+let snapEstado = { listo: false, cargando: false, error: '', sincronizando: false, pendientes: 0, rechazadas: 0 };
+
+function emitir() {
+  const uid = usuarioActual?.id;
+  const cola = uid ? leerCola().filter((i) => i.uid === uid) : [];
+  const activos = cola.filter((i) => !i.error);
+  const parches = new Map(activos.filter((i) => i.tipo === 'editar').map((i) => [String(i.reporteId), i.patch]));
+  const base = servidor.map((r) => (parches.has(String(r.id)) ? conParche(r, parches.get(String(r.id))) : r));
+  const yaEnServidor = new Set(servidor.map((r) => r.idCliente));
+  const nuevos = activos
+    .filter((i) => i.tipo === 'crear' && !yaEnServidor.has(i.idCliente))
+    .map(itemAReporte)
+    .reverse();
+  snapLista = [...nuevos, ...base];
+  snapCola = cola;
+  snapEstado = { listo, cargando, error: errorCarga, sincronizando, pendientes: activos.length, rechazadas: cola.length - activos.length };
+  listeners.forEach((l) => l());
 }
 
 function suscribir(fn) {
   listeners.add(fn);
-  const onStorage = (e) => {
-    if (e.key === CLAVE) {
-      cache = null;
-      fn();
+  return () => listeners.delete(fn);
+}
+
+export const useReportes = () => useSyncExternalStore(suscribir, () => snapLista, () => snapLista);
+export const useEstadoReportes = () => useSyncExternalStore(suscribir, () => snapEstado, () => snapEstado);
+export const useCola = () => useSyncExternalStore(suscribir, () => snapCola, () => snapCola);
+
+function reemplazar(fila) {
+  const n = desdeFila(fila);
+  servidor = servidor.some((r) => r.id === n.id) ? servidor.map((r) => (r.id === n.id ? n : r)) : [n, ...servidor];
+  emitir();
+}
+
+async function refrescarUno(id) {
+  const { data } = await supabase.from('reportes').select('*').eq('id', id).maybeSingle();
+  if (data) reemplazar(data);
+}
+
+// ---------- Carga desde Supabase ----------
+export async function recargar() {
+  if (!usuarioActual || sinRed()) return;
+  const uid = usuarioActual.id;
+  if (!listo) {
+    cargando = true;
+    emitir();
+  }
+  const filas = [];
+  let fallo = null;
+  for (let desde = 0; desde < 10000; desde += 1000) {
+    const r = await supabase.from('reportes').select('*').order('creado', { ascending: false }).range(desde, desde + 999);
+    if (r.error) {
+      fallo = r;
+      break;
     }
+    filas.push(...r.data);
+    if (r.data.length < 1000) break;
+  }
+  if (usuarioActual?.id !== uid) return;
+  cargando = false;
+  const nuevoError = fallo ? mensajeError(fallo.error, fallo.status) : '';
+  const nuevos = fallo ? servidor : filas.map(desdeFila);
+  const cambio = !listo || errorCarga !== nuevoError || JSON.stringify(nuevos) !== JSON.stringify(servidor);
+  listo = true;
+  errorCarga = nuevoError;
+  servidor = nuevos;
+  if (cambio) emitir();
+}
+
+// ---------- Sincronización de la cola (FIFO) ----------
+async function enviarCrear(item, uid) {
+  let fotoUrl = null;
+  if (item.tieneFoto) {
+    const f = await leerFoto(item.idCliente);
+    if (f) {
+      const { blob, mime, ext } = dataUrlABlob(f.dataUrl);
+      const ruta = `${uid}/${item.idCliente}.${ext}`;
+      const { error } = await supabase.storage.from(BUCKET).upload(ruta, blob, { contentType: mime, upsert: false });
+      if (!error || /already exists|duplicate/i.test(error.message)) fotoUrl = ruta;
+      else if (clasificar(error) === 'red') return { error, status: 0 };
+      // Otro error con la foto: el reporte se envía sin ella para no perderlo.
+    }
+  }
+  const fila = {
+    ...aFila(item.datos),
+    foto_url: fotoUrl,
+    creado: item.ts,
+    creado_por: uid,
+    id_cliente: item.idCliente,
   };
-  window.addEventListener('storage', onStorage);
+  let r = await supabase.from('reportes').insert(fila).select().single();
+  if (r.error?.code === '23505') {
+    // Ya se había insertado en un intento anterior cuyo envío se cortó: se toma ese registro.
+    const previo = await supabase.from('reportes').select('*').eq('id_cliente', item.idCliente).maybeSingle();
+    if (previo.data) r = { data: previo.data, error: null };
+  }
+  return r;
+}
+
+async function enviar(item, uid) {
+  const r =
+    item.tipo === 'crear'
+      ? await enviarCrear(item, uid)
+      : await supabase.from('reportes').update(aFila(item.patch)).eq('id', item.reporteId).select().single();
+  if (r.error) {
+    if (clasificar(r.error, r.status) !== 'rechazo') return 'detener'; // sin red o sesión vencida: se reintenta luego
+    marcarError(item.clave, mensajeError(r.error, r.status)); // se conserva para revisión, no se borra
+    return 'seguir';
+  }
+  quitarDeCola(item.clave);
+  if (item.tipo === 'crear') borrarFoto(item.idCliente);
+  reemplazar(r.data);
+  return 'seguir';
+}
+
+export async function sincronizarCola() {
+  if (!usuarioActual || sincronizando || sinRed()) return;
+  if (!leerCola().some((i) => i.uid === usuarioActual.id && !i.error)) return;
+  sincronizando = true;
+  emitir();
+  try {
+    // Sesión activa y usuario correcto: solo se envían los pendientes de ESTE usuario (creado_por = auth.uid()).
+    const { data, error } = await supabase.auth.getUser();
+    if (error || !data?.user || data.user.id !== usuarioActual.id) return;
+    const uid = data.user.id;
+    const { data: perfil } = await supabase.from('perfiles').select('activo').eq('id', uid).maybeSingle();
+    if (perfil?.activo !== true) return;
+    for (let n = 0; n < 500; n += 1) {
+      const item = leerCola().find((i) => i.uid === uid && !i.error);
+      if (!item) break;
+      if ((await enviar(item, uid)) === 'detener') break;
+    }
+  } finally {
+    sincronizando = false;
+    emitir();
+  }
+  await recargar();
+}
+
+async function sincronizarYEsperar() {
+  for (let n = 0; n < 50 && sincronizando; n += 1) await new Promise((r) => setTimeout(r, 200));
+  await sincronizarCola();
+}
+
+export function fijarUsuario(u) {
+  const nuevo = u ? { id: u.id, rol: u.rol } : null;
+  const cambioId = (nuevo?.id ?? null) !== (usuarioActual?.id ?? null);
+  usuarioActual = nuevo;
+  if (cambioId) {
+    servidor = [];
+    listo = false;
+    cargando = false;
+    errorCarga = '';
+  }
+  emitir();
+  if (nuevo && cambioId) {
+    recargar();
+    sincronizarCola();
+  }
+}
+
+/** Úsala una sola vez (App.jsx). Devuelve la función de limpieza. */
+export function iniciarSincronizacion(u) {
+  fijarUsuario(u);
+  if (!u || typeof window === 'undefined') return () => {};
+  const ciclo = () => {
+    sincronizarCola();
+    recargar();
+  };
+  window.addEventListener('online', ciclo);
+  const t = setInterval(() => {
+    if (document.visibilityState === 'visible') ciclo();
+  }, 60000);
   return () => {
-    listeners.delete(fn);
-    window.removeEventListener('storage', onStorage);
+    window.removeEventListener('online', ciclo);
+    clearInterval(t);
   };
 }
 
-export function useReportes() {
-  return useSyncExternalStore(suscribir, cargar, cargar);
+// ---------- Operaciones ----------
+/** Crea un reporte: lo guarda en la cola y lo envía en cuanto hay señal. */
+export async function crearReporte(usuario, datos, foto) {
+  const uid = usuario?.id;
+  if (!uid) return { ok: false, error: 'Sesión no válida. Inicia sesión de nuevo.' };
+  const idCliente = uuid();
+  const ts = new Date().toISOString();
+  const tieneFoto = Boolean(foto?.dataUrl);
+  if (tieneFoto) await guardarFoto(idCliente, uid, foto.dataUrl);
+  try {
+    mutarCola((c) => [...c, { clave: idCliente, tipo: 'crear', uid, idCliente, datos: normalizarDatos(datos), tieneFoto, ts, error: '' }]);
+  } catch {
+    borrarFoto(idCliente);
+    return { ok: false, error: 'No hay espacio en el dispositivo para guardar el reporte.' };
+  }
+  emitir();
+  await sincronizarYEsperar();
+  const item = leerCola().find((i) => i.clave === idCliente);
+  if (!item) return { ok: true, estado: 'sincronizado', reporte: servidor.find((r) => r.idCliente === idCliente) };
+  if (item.error) return { ok: false, estado: 'rechazado', error: item.error };
+  return { ok: true, estado: 'en_cola', reporte: itemAReporte(item) };
 }
 
-export function nuevoId() {
-  const lista = cargar();
-  const n = lista.reduce((m, r) => Math.max(m, parseInt(String(r.id).replace(/\D/g, ''), 10) || 0), 0) + 1;
-  return 'PAS-' + String(n).padStart(4, '0');
+export const edicionesRestantes = (r) => Math.max(0, (r.edicionesPermitidas ?? 3) - (r.edicionesRealizadas ?? 0));
+
+/** El admin edita sin límite; el operador solo con la edición habilitada y cupo. */
+export function puedeEditar(r, usuario) {
+  if (usuario?.rol === 'admin' || r.pendienteCreacion) return true;
+  return r.edicionHabilitada === true && edicionesRestantes(r) > 0;
 }
 
-export function agregarReporte(datos) {
-  const lista = cargar();
-  const reporte = {
-    ...datos,
-    id: nuevoId(),
-    estado: 'pendiente',
-    creado: new Date().toISOString(),
-    sincronizado: typeof navigator !== 'undefined' ? navigator.onLine : true,
-    prioridad: calcularPrioridadPAS({ ...datos, tieneVulnerables: (datos.vulnerables || []).length > 0 }),
-  };
-  guardar([reporte, ...lista]);
-  return reporte;
+/** Edita un reporte. Sin señal, se fusiona con la edición pendiente del mismo reporte. */
+export async function editarReporte(usuario, reporte, cambios) {
+  const uid = usuario?.id;
+  if (!uid) return { ok: false, error: 'Sesión no válida. Inicia sesión de nuevo.' };
+  const actual = snapLista.find((r) => r.id === reporte.id || (reporte.idCliente && r.idCliente === reporte.idCliente)) || reporte;
+  if (!puedeEditar(actual, usuario)) {
+    return { ok: false, bloqueado: true, error: 'Edición bloqueada. Solicita permiso a un administrador.' };
+  }
+  const patch = diffContenido(actual, cambios);
+  if (Object.keys(patch).length === 0) return { ok: true, sinCambios: true };
+
+  let clave;
+  try {
+    if (actual.pendienteCreacion) {
+      // Aún no existe en el servidor: se fusiona dentro de la creación pendiente (no gasta cupo).
+      clave = actual.idCliente;
+      mutarCola((c) => c.map((i) => (i.clave === clave ? { ...i, datos: { ...i.datos, ...patch } } : i)));
+    } else {
+      const previo = leerCola().find((i) => i.tipo === 'editar' && i.uid === uid && i.reporteId === actual.id && !i.error);
+      clave = previo ? previo.clave : uuid();
+      mutarCola((c) =>
+        previo
+          ? c.map((i) => (i.clave === clave ? { ...i, patch: { ...i.patch, ...patch } } : i))
+          : [...c, { clave, tipo: 'editar', uid, reporteId: actual.id, idCliente: actual.idCliente, patch, ts: new Date().toISOString(), error: '' }]
+      );
+    }
+  } catch {
+    return { ok: false, error: 'No hay espacio en el dispositivo para guardar los cambios.' };
+  }
+  emitir();
+  await sincronizarYEsperar();
+  const item = leerCola().find((i) => i.clave === clave);
+  if (!item) return { ok: true, estado: 'sincronizado' };
+  if (item.error) return { ok: false, estado: 'rechazado', error: item.error };
+  return { ok: true, estado: 'en_cola' };
 }
 
+// El operador no puede reabrir un caso atendido; solo el admin.
 export const SIGUIENTE_ESTADO = { pendiente: 'en_atencion', en_atencion: 'atendido', atendido: 'pendiente' };
+export const siguienteEstado = (rol, estado) => (estado === 'atendido' && rol !== 'admin' ? null : SIGUIENTE_ESTADO[estado] || null);
 
-export function avanzarEstado(id) {
-  guardar(cargar().map((r) => (r.id === id ? { ...r, estado: SIGUIENTE_ESTADO[r.estado] } : r)));
+/** Cambia el estado de seguimiento (no gasta ediciones). Requiere señal. */
+export async function avanzarEstado(usuario, reporte) {
+  if (reporte.pendienteCreacion) return { ok: false, error: 'Este caso aún no se ha sincronizado.' };
+  const siguiente = siguienteEstado(usuario?.rol, reporte.estado);
+  if (!siguiente) return { ok: false, error: 'Solo un administrador puede reabrir un caso atendido.' };
+  if (sinRed()) return { ok: false, error: MSG_SIN_RED };
+  const { data, error, status } = await supabase.from('reportes').update({ estado: siguiente }).eq('id', reporte.id).select().single();
+  if (error) return { ok: false, error: mensajeError(error, status) };
+  reemplazar(data);
+  return { ok: true };
 }
 
-export function marcarSincronizados() {
-  const lista = cargar();
-  if (lista.some((r) => !r.sincronizado)) guardar(lista.map((r) => ({ ...r, sincronizado: true })));
+async function rpc(nombre, args, id) {
+  if (sinRed()) return { ok: false, error: MSG_SIN_RED };
+  const { error, status } = await supabase.rpc(nombre, args);
+  if (error) return { ok: false, error: mensajeError(error, status) };
+  await refrescarUno(id);
+  return { ok: true };
 }
 
-export function restablecerDemo() {
-  guardar(semilla());
+/** Operador: pide permiso para editar un reporte bloqueado. Requiere señal. */
+export function solicitarEdicion(id, motivo) {
+  const texto = String(motivo || '').trim();
+  if (texto.length < 5 || texto.length > 500) return Promise.resolve({ ok: false, error: 'El motivo debe tener entre 5 y 500 caracteres.' });
+  return rpc('solicitar_edicion_reporte', { p_id: id, p_motivo: texto }, id);
 }
+/** Admin: habilita 1 edición extra. */
+export const aprobarEdicion = (id) => rpc('aprobar_edicion_reporte', { p_id: id }, id);
+/** Admin: rechaza la solicitud. */
+export const rechazarEdicion = (id) => rpc('rechazar_edicion_reporte', { p_id: id }, id);
+
+// ---------- Cola: revisión manual ----------
+/** Quita de la cola un elemento rechazado por el servidor (decisión del usuario). */
+export function descartarItem(clave) {
+  const item = leerCola().find((i) => i.clave === clave && i.error);
+  if (!item) return;
+  quitarDeCola(clave);
+  if (item.tipo === 'crear') borrarFoto(item.idCliente);
+  emitir();
+}
+
+/** Vuelve a intentar todo lo rechazado. */
+export function reintentarRechazados() {
+  const uid = usuarioActual?.id;
+  mutarCola((c) => c.map((i) => (i.uid === uid && i.error ? { ...i, error: '' } : i)));
+  emitir();
+  return sincronizarCola();
+}
+
+// ---------- Fotos ----------
+/** URL para mostrar la foto de un reporte (bucket privado: URL firmada de 1 hora). */
+export async function urlFoto(r) {
+  try {
+    if (r.pendienteCreacion) return r.tieneFotoLocal ? (await leerFoto(r.idCliente))?.dataUrl || null : null;
+    if (!r.fotoUrl) return null;
+    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(r.fotoUrl, 3600);
+    return error ? null : data?.signedUrl || null;
+  } catch {
+    return null;
+  }
+}
+
+// ---------- Presentación ----------
+export const etiquetaReporte = (r) => r.codigo || `TMP-${String(r.idCliente || r.id).replace(/^tmp-/, '').slice(0, 8).toUpperCase()}`;
 
 export function calcularKpis(lista) {
   const activos = lista.filter((r) => r.estado !== 'atendido');
