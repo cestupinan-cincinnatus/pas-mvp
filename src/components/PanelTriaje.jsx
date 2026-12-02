@@ -1,14 +1,28 @@
 import { useMemo, useState } from 'react';
 import { InsigniaPrioridad } from './Marca.jsx';
 import { META_PRIORIDAD } from '../lib/prioridad.js';
-import { ETIQUETA_AGUA, ETIQUETA_ESTADO, ordenarPorGravedad, avanzarEstado } from '../lib/reportes.js';
+import {
+  ETIQUETA_AGUA,
+  ETIQUETA_ESTADO,
+  avanzarEstado,
+  etiquetaReporte,
+  ordenarPorGravedad,
+  siguienteEstado,
+} from '../lib/reportes.js';
 import { CANTONES_LISTA } from '../lib/config.js';
 
-const FILTROS = [
+const FILTROS_ESTADO = [
   ['todos', 'Todos'],
   ['pendiente', 'Pendiente'],
   ['en_atencion', 'En atención'],
   ['atendido', 'Atendido'],
+];
+
+const FILTROS_SEMAFORO = [
+  ['todos', 'Todo semáforo'],
+  ['rojo', 'Rojo'],
+  ['amarillo', 'Amarillo'],
+  ['verde', 'Verde'],
 ];
 
 const ACCION = {
@@ -24,92 +38,175 @@ function haceCuanto(iso) {
   return `hace ${Math.floor(min / 60)} h ${min % 60} min`;
 }
 
-export default function PanelTriaje({ reportes, seleccionId, onSeleccion }) {
+export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccion }) {
   const [filtroEstado, setFiltroEstado] = useState('todos');
+  const [filtroSemaforo, setFiltroSemaforo] = useState('todos');
   const [filtroCanton, setFiltroCanton] = useState('todos');
+  const [busqueda, setBusqueda] = useState('');
+  const [aviso, setAviso] = useState('');
 
   const cantones = useMemo(
-    () => Array.from(new Set([...CANTONES_LISTA, ...reportes.map((r) => r.canton)])).sort((a, b) => a.localeCompare(b, 'es')),
+    () => Array.from(new Set([...CANTONES_LISTA, ...reportes.map((r) => r.canton).filter(Boolean)])).sort((a, b) => a.localeCompare(b, 'es')),
     [reportes]
   );
 
   const lista = useMemo(() => {
-    const filtrada = reportes.filter(
-      (r) => (filtroEstado === 'todos' || r.estado === filtroEstado) && (filtroCanton === 'todos' || r.canton === filtroCanton)
-    );
-    // Atendidos al final dentro de la misma gravedad, el resto por Rojo → Amarillo → Verde
+    const q = busqueda.trim().toLowerCase();
+    const filtrada = reportes.filter((r) => {
+      if (filtroEstado !== 'todos' && r.estado !== filtroEstado) return false;
+      if (filtroSemaforo !== 'todos' && r.prioridad !== filtroSemaforo) return false;
+      if (filtroCanton !== 'todos' && r.canton !== filtroCanton) return false;
+      if (!q) return true;
+      const codigoTexto = String(etiquetaReporte(r) || r.id || '').toLowerCase();
+      const ubicacionTexto = `${r.canton || ''} ${r.sector || ''}`.toLowerCase();
+      return codigoTexto.includes(q) || ubicacionTexto.includes(q);
+    });
     return ordenarPorGravedad(filtrada).sort((a, b) => (a.estado === 'atendido') - (b.estado === 'atendido'));
-  }, [reportes, filtroEstado, filtroCanton]);
+  }, [reportes, filtroEstado, filtroSemaforo, filtroCanton, busqueda]);
+
+  const alAvanzar = async (r) => {
+    setAviso('');
+    const res = await avanzarEstado(usuario, r);
+    if (!res?.ok && res?.error) setAviso(res.error);
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-pizarra text-humo">
-      <div className="space-y-3 border-b border-white/10 p-3">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-lg font-black">Triaje y despacho</h2>
+      <div className="space-y-2.5 border-b border-white/10 p-3">
+        <div className="flex items-baseline justify-between gap-2">
+          <h2 className="text-lg font-black">
+            {usuario?.rol === 'admin' ? 'Todos los reportes' : 'Mis reportes'}
+          </h2>
           <span className="text-xs text-slate-400">{lista.length} de {reportes.length} casos</span>
         </div>
+
         <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Filtrar por estado">
-          {FILTROS.map(([k, t]) => (
+          {FILTROS_ESTADO.map(([k, t]) => (
             <button
               key={k}
               type="button"
               onClick={() => setFiltroEstado(k)}
-              className={`min-h-[40px] rounded-lg px-1 text-xs font-bold transition ${filtroEstado === k ? 'bg-cian text-white' : 'bg-pizarra-700 text-slate-300 hover:bg-pizarra-600'}`}
+              className={`min-h-[40px] rounded-lg px-1 text-xs font-bold transition ${
+                filtroEstado === k ? 'bg-cian text-white' : 'bg-pizarra-700 text-slate-300 hover:bg-pizarra-600'
+              }`}
             >
               {t}
             </button>
           ))}
         </div>
-        <select
-          value={filtroCanton}
-          onChange={(e) => setFiltroCanton(e.target.value)}
-          aria-label="Filtrar por cantón"
-          className="min-h-[44px] w-full rounded-lg bg-pizarra-700 px-3 text-sm font-semibold text-humo focus:outline-none focus:ring-2 focus:ring-cian"
-        >
-          <option value="todos">Todos los cantones</option>
-          {cantones.map((c) => (
-            <option key={c} value={c}>{c}</option>
-          ))}
-        </select>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <select
+            value={filtroCanton}
+            onChange={(e) => setFiltroCanton(e.target.value)}
+            aria-label="Filtrar por ubicación o cantón"
+            className="min-h-[42px] w-full rounded-lg bg-pizarra-700 px-3 text-sm font-semibold text-humo focus:outline-none focus:ring-2 focus:ring-cian"
+          >
+            <option value="todos">Todas las ubicaciones</option>
+            {cantones.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+
+          <select
+            value={filtroSemaforo}
+            onChange={(e) => setFiltroSemaforo(e.target.value)}
+            aria-label="Filtrar por código de semaforización"
+            className="min-h-[42px] w-full rounded-lg bg-pizarra-700 px-3 text-sm font-semibold text-humo focus:outline-none focus:ring-2 focus:ring-cian"
+          >
+            {FILTROS_SEMAFORO.map(([k, t]) => (
+              <option key={k} value={k}>{t}</option>
+            ))}
+          </select>
+        </div>
+
+        <input
+          type="search"
+          value={busqueda}
+          onChange={(e) => setBusqueda(e.target.value)}
+          placeholder="Buscar por código (PAS-0001) o sector..."
+          aria-label="Buscar por código o ubicación"
+          className="min-h-[42px] w-full rounded-lg bg-pizarra-700 px-3 text-sm text-humo placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-cian"
+        />
+
+        {aviso && (
+          <div role="status" className="rounded-lg bg-amber-950 px-3 py-2 text-xs font-semibold text-amber-200 ring-1 ring-amber-500/40">
+            {aviso}
+          </div>
+        )}
       </div>
 
       <ul className="scroll-fino min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
         {lista.length === 0 && (
-          <li className="rounded-xl bg-pizarra-700 p-6 text-center text-sm text-slate-300">No hay casos con estos filtros.</li>
+          <li className="rounded-xl bg-pizarra-700 p-6 text-center text-sm text-slate-300">
+            No hay reportes con estos filtros.
+          </li>
         )}
         {lista.map((r) => {
-          const meta = META_PRIORIDAD[r.prioridad];
+          const meta = META_PRIORIDAD[r.prioridad] || META_PRIORIDAD.verde;
           const acc = ACCION[r.estado];
+          const puedeAvanzar = Boolean(siguienteEstado(usuario?.rol, r.estado)) && !r.pendienteCreacion;
           const atendido = r.estado === 'atendido';
+          const codigoMostrado = etiquetaReporte(r);
+
           return (
             <li
               key={r.id}
-              className={`overflow-hidden rounded-xl bg-pizarra-700 transition ${seleccionId === r.id ? 'ring-2 ring-cian-claro' : ''} ${atendido ? 'opacity-60' : ''}`}
+              className={`overflow-hidden rounded-xl bg-pizarra-700 transition ${
+                seleccionId === r.id ? 'ring-2 ring-cian-claro' : ''
+              } ${atendido ? 'opacity-65' : ''}`}
               style={{ borderLeft: `6px solid ${meta.color}` }}
             >
               <button type="button" onClick={() => onSeleccion(r.id)} className="block w-full p-3 text-left">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <InsigniaPrioridad prioridad={r.prioridad} />
-                    <span className="text-sm font-bold">{r.id}</span>
+                    <span className="text-sm font-bold">{codigoMostrado}</span>
                   </div>
                   <span className="text-[11px] text-slate-400">{haceCuanto(r.creado)}</span>
                 </div>
-                <div className="mt-1.5 text-base font-bold leading-tight">{r.canton} · {r.sector}</div>
+                <div className="mt-1.5 text-base font-bold leading-tight">
+                  {r.canton} · {r.sector}
+                </div>
                 <div className="mt-1 text-xs text-slate-300">
-                  {r.personas} {r.personas === 1 ? 'persona' : 'personas'} · {ETIQUETA_AGUA[r.nivelAgua]}
+                  {r.personas} {r.personas === 1 ? 'persona' : 'personas'} · {ETIQUETA_AGUA[r.nivelAgua] || r.nivelAgua}
                   {r.personasAtrapadas && <b className="text-red-400"> · ATRAPADAS</b>}
                 </div>
-                <div className="mt-1 flex items-center gap-2 text-xs">
-                  <span className="rounded bg-pizarra px-2 py-0.5 font-semibold text-slate-200">{ETIQUETA_ESTADO[r.estado]}</span>
-                  {!r.sincronizado && <span className="rounded bg-amber-900 px-2 py-0.5 font-semibold text-amber-300">Pendiente de sincronizar</span>}
+                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
+                  <span className="rounded bg-pizarra px-2 py-0.5 font-semibold text-slate-200">
+                    {ETIQUETA_ESTADO[r.estado] || r.estado}
+                  </span>
+                  {!r.sincronizado && (
+                    <span className="rounded bg-amber-900 px-2 py-0.5 font-semibold text-amber-300">
+                      Pendiente de sincronizar
+                    </span>
+                  )}
                 </div>
               </button>
+
               <div className="flex gap-2 px-3 pb-3">
-                <button type="button" onClick={() => avanzarEstado(r.id)} className={`min-h-[44px] flex-1 rounded-lg px-3 text-sm font-extrabold transition hover:brightness-110 active:scale-[0.98] ${acc.clase}`}>
-                  {acc.texto}
-                </button>
-                <a href={`tel:${r.telefono}`} aria-label={`Llamar a ${r.contacto}`} className="flex min-h-[44px] w-12 items-center justify-center rounded-lg bg-pizarra text-lg hover:bg-pizarra-600">📞</a>
+                {acc && puedeAvanzar ? (
+                  <button
+                    type="button"
+                    onClick={() => alAvanzar(r)}
+                    className={`min-h-[44px] flex-1 rounded-lg px-3 text-sm font-extrabold transition hover:brightness-110 active:scale-[0.98] ${acc.clase}`}
+                  >
+                    {acc.texto}
+                  </button>
+                ) : (
+                  <span className="flex min-h-[44px] flex-1 items-center justify-center rounded-lg bg-pizarra px-3 text-xs font-semibold text-slate-400">
+                    {r.pendienteCreacion ? 'Sincroniza para cambiar estado' : 'Cerrado (solo admin reabre)'}
+                  </span>
+                )}
+                {r.telefono && (
+                  <a
+                    href={`tel:${r.telefono}`}
+                    aria-label={`Llamar a ${r.contacto || codigoMostrado}`}
+                    className="flex min-h-[44px] w-12 items-center justify-center rounded-lg bg-pizarra text-lg hover:bg-pizarra-600"
+                  >
+                    📞
+                  </a>
+                )}
               </div>
             </li>
           );
@@ -118,3 +215,4 @@ export default function PanelTriaje({ reportes, seleccionId, onSeleccion }) {
     </div>
   );
 }
+
