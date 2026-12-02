@@ -39,7 +39,8 @@ export default function Dashboard() {
 
   const [paso, setPaso] = useState(0);
   const [capas, setCapas] = useState({ cantones: true, lluvia: true, reportes: true });
-  const [capasAbiertas, setCapasAbiertas] = useState(false); // en móvil arranca plegado para no tapar el mapa
+  const [capasAbiertas, setCapasAbiertas] = useState(false);
+  const [timelineAbierto, setTimelineAbierto] = useState(true);
   const [mapaPantallaCompleta, setMapaPantallaCompleta] = useState(false);
   const [seleccionId, setSeleccionId] = useState(null);
   const [adminAbierto, setAdminAbierto] = useState(false);
@@ -84,11 +85,11 @@ export default function Dashboard() {
     await sincronizarCola();
   };
 
-  const mostrarHeaderMovil = !(vistaMovil === 'mapa' && mapaPantallaCompleta);
+  const enPantallaCompletaMovil = vistaMovil === 'mapa' && mapaPantallaCompleta;
 
   return (
     <div className="flex min-h-dvh flex-col bg-pizarra text-humo lg:h-dvh lg:overflow-hidden">
-      {mostrarHeaderMovil && (
+      {!enPantallaCompletaMovil && (
         <header className="shrink-0 border-b border-white/10 bg-pizarra">
           <div className="flex flex-wrap items-center gap-2 px-3 py-2">
             <div className="flex items-center gap-2">
@@ -155,7 +156,6 @@ export default function Dashboard() {
             </div>
           </div>
 
-          {/* KPIs y acciones principales */}
           <div className="flex flex-wrap items-stretch gap-2 px-3 pb-2.5">
             <div className="grid min-w-0 flex-1 grid-cols-2 gap-1.5 sm:gap-2 lg:grid-cols-4">
               <Kpi titulo="Críticos" valor={kpis.criticos} color="#DC2626" sub="Atención inmediata" />
@@ -184,7 +184,6 @@ export default function Dashboard() {
             </div>
           </div>
 
-          {/* Selector móvil mapa / reportes */}
           <div className="grid grid-cols-2 gap-1 border-t border-white/10 p-1.5 lg:hidden">
             {[
               ['mapa', '🗺 Mapa'],
@@ -212,9 +211,9 @@ export default function Dashboard() {
         <section
           className={`relative min-w-0 flex-1 lg:min-h-0 lg:basis-[70%] ${
             vistaMovil === 'mapa'
-              ? mapaPantallaCompleta
-                ? 'flex min-h-dvh flex-col'
-                : 'flex min-h-[68dvh] flex-col'
+              ? enPantallaCompletaMovil
+                ? 'fixed inset-0 z-[1050] flex h-dvh w-screen flex-col'
+                : 'flex h-[74dvh] flex-col'
               : 'hidden'
           } lg:block`}
         >
@@ -229,7 +228,6 @@ export default function Dashboard() {
             visible={vistaMovil === 'mapa'}
           />
 
-          {/* Botón pantalla completa en móvil (esquina superior derecha) */}
           <div className="absolute right-2.5 top-2.5 z-[1000] lg:hidden">
             <button
               type="button"
@@ -240,7 +238,6 @@ export default function Dashboard() {
             </button>
           </div>
 
-          {/* Pestaña y panel colapsable de capas */}
           <div className="absolute left-2.5 top-2.5 z-[1000] sm:left-3 sm:top-3">
             <button
               type="button"
@@ -285,9 +282,24 @@ export default function Dashboard() {
             )}
           </div>
 
-          {/* Timeline */}
-          <div className="pointer-events-none absolute inset-x-2.5 bottom-6 z-[1000] mx-auto max-w-3xl sm:inset-x-3 sm:bottom-8">
-            <TimelineWRF pasos={clima.wrf?.pasos} paso={paso} setPaso={setPaso} deshabilitado={!clima.wrf} />
+          {/* Timeline plegable */}
+          <div className="pointer-events-none absolute inset-x-2.5 bottom-4 z-[1000] mx-auto max-w-3xl sm:inset-x-3 sm:bottom-6">
+            <div className="pointer-events-auto mb-1.5 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setTimelineAbierto((v) => !v)}
+                aria-expanded={timelineAbierto}
+                className="flex min-h-[32px] items-center gap-1.5 rounded-full bg-pizarra/95 px-3 text-xs font-extrabold uppercase tracking-wider text-cian-claro shadow-lg ring-1 ring-white/15"
+              >
+                <span>Pronóstico</span>
+                <span>{timelineAbierto ? '▾' : '▴'}</span>
+              </button>
+            </div>
+            {timelineAbierto && (
+              <div className="pointer-events-auto">
+                <TimelineWRF pasos={clima.wrf?.pasos} paso={paso} setPaso={setPaso} deshabilitado={!clima.wrf} />
+              </div>
+            )}
           </div>
         </section>
 
@@ -311,4 +323,5 @@ export default function Dashboard() {
     </div>
   );
 }
+
 
