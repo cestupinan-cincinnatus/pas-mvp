@@ -212,7 +212,7 @@ export default function Dashboard() {
           className={`relative min-w-0 flex-1 lg:min-h-0 lg:basis-[70%] ${
             vistaMovil === 'mapa'
               ? enPantallaCompletaMovil
-                ? 'fixed inset-0 z-[1050] flex h-dvh w-screen flex-col'
+                ? 'fixed inset-0 z-[1050] flex h-dvh w-screen flex-col bg-pizarra'
                 : 'flex h-[74dvh] flex-col'
               : 'hidden'
           } lg:block`}
@@ -226,6 +226,7 @@ export default function Dashboard() {
             seleccionId={seleccionId}
             onSeleccion={setSeleccionId}
             visible={vistaMovil === 'mapa'}
+            pantallaCompleta={enPantallaCompletaMovil}
           />
 
           <div className="absolute right-2.5 top-2.5 z-[1000] lg:hidden">
@@ -282,7 +283,6 @@ export default function Dashboard() {
             )}
           </div>
 
-          {/* Timeline plegable */}
           <div className="pointer-events-none absolute inset-x-2.5 bottom-4 z-[1000] mx-auto max-w-3xl sm:inset-x-3 sm:bottom-6">
             <div className="pointer-events-auto mb-1.5 flex justify-center">
               <button
@@ -323,5 +323,4 @@ export default function Dashboard() {
     </div>
   );
 }
-
 
