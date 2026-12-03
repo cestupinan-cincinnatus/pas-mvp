@@ -1,4 +1,4 @@
-// Vercel Serverless Function: gestión de usuarios (solo administradores activos).
+/// Vercel Serverless Function: gestión de usuarios (solo administradores activos).
 // Variables de entorno (solo servidor, NUNCA con prefijo VITE_ para la clave):
 //   SUPABASE_URL (o VITE_SUPABASE_URL) y SUPABASE_SERVICE_ROLE_KEY.
 // GET    -> lista usuarios (perfiles + correo)
@@ -12,6 +12,10 @@ const RE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const RE_CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const BAN_INDEFINIDO = '876000h'; // ~100 años: bloquea login y refresco de token en Supabase Auth
 
+const VENTANA_MS = 60_000;
+const MAX_PETICIONES = 45;
+const buckets = new Map();
+
 const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const admin =
@@ -20,6 +24,23 @@ const admin =
     : null;
 
 const fin = (status, body) => ({ status, body });
+
+function obtenerIp(req) {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.length > 0) return fwd.split(',')[0].trim();
+  return req.socket?.remoteAddress || 'desconocida';
+}
+
+function limiteSuperado(clave) {
+  const ahora = Date.now();
+  const actual = buckets.get(clave);
+  if (!actual || ahora > actual.resetAt) {
+    buckets.set(clave, { count: 1, resetAt: ahora + VENTANA_MS });
+    return false;
+  }
+  actual.count += 1;
+  return actual.count > MAX_PETICIONES;
+}
 
 function leerCuerpo(req) {
   const b = req.body;
@@ -80,7 +101,8 @@ async function crear(cuerpo) {
   const nombre = String(cuerpo.nombre ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim();
   const correo = String(cuerpo.correo ?? '').trim().toLowerCase();
   const clave = typeof cuerpo.clave === 'string' ? cuerpo.clave : '';
-  const rol = cuerpo.rol === undefined || cuerpo.rol === null || cuerpo.rol === '' ? ROL_POR_DEFECTO : cuerpo.rol;
+  const rolCrudo = cuerpo.rol === undefined || cuerpo.rol === null || cuerpo.rol === '' ? ROL_POR_DEFECTO : cuerpo.rol;
+  const rol = typeof rolCrudo === 'string' ? rolCrudo.trim().toLowerCase() : '';
 
   if (nombre.length < 2 || nombre.length > 100) return fin(400, { error: 'Nombre inválido.' });
   if (correo.length > 254 || !RE_CORREO.test(correo)) return fin(400, { error: 'Correo inválido.' });
@@ -159,6 +181,11 @@ async function cambiarEstado(cuerpo) {
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
+
+  if (limiteSuperado(obtenerIp(req))) {
+    res.setHeader('Retry-After', '60');
+    return res.status(429).json({ error: 'Demasiadas solicitudes. Intenta de nuevo en un minuto.' });
+  }
 
   if (!admin) {
     console.error('[api/admin/usuarios] faltan SUPABASE_URL y/o SUPABASE_SERVICE_ROLE_KEY');

@@ -29,7 +29,7 @@ function Kpi({ titulo, valor, color, texto = 'text-white', sub }) {
 }
 
 export default function Dashboard() {
-  const { usuario, cerrarSesion } = useAuth();
+  const { usuario, cerrarSesion, requiereConfirmacion, confirmarContinuidad } = useAuth();
   const nav = useNavigate();
   const reportes = useReportes();
   const estadoSync = useEstadoReportes();
@@ -308,8 +308,42 @@ export default function Dashboard() {
           <PanelTriaje usuario={usuario} reportes={reportes} seleccionId={seleccionId} onSeleccion={seleccionar} />
         </aside>
       </main>
+
+      {requiereConfirmacion && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="titulo-confirmar-sesion"
+          className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-humo p-5 text-pizarra shadow-2xl">
+            <h2 id="titulo-confirmar-sesion" className="text-lg font-black">
+              Confirmar sesión activa
+            </h2>
+            <p className="mt-2 text-sm text-slate-700">
+              Se detectó inactividad en el equipo. Confirma para continuar trabajando como{' '}
+              <b>{usuario?.nombre}</b>. Tus reportes pendientes en cola se conservan intactos, tengas o no señal.
+            </p>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={salir}
+                className="min-h-[40px] rounded-xl bg-slate-200 px-4 text-sm font-bold text-slate-800 hover:bg-slate-300"
+              >
+                Cerrar sesión
+              </button>
+              <button
+                type="button"
+                onClick={confirmarContinuidad}
+                className="btn-primario !min-h-[40px] !px-4 !text-sm"
+              >
+                Continuar sesión
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
-
 
