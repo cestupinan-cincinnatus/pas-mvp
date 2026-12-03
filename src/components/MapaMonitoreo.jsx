@@ -5,6 +5,7 @@ import { nombreCanton } from '../lib/cantones.js';
 import { dibujarLluvia } from './capaLluvia.js';
 import { META_PRIORIDAD } from '../lib/prioridad.js';
 import { ETIQUETA_AGUA, ETIQUETA_ESTADO, ETIQUETA_VIVIENDA, ETIQUETA_VULNERABLE } from '../lib/reportes.js';
+import { ETIQUETA_TIPO_PUNTO } from '../lib/puntosSeguros.js';
 
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({
@@ -24,6 +25,33 @@ function iconoPin(prioridad, atendido) {
     iconAnchor: [13, 13],
     popupAnchor: [0, -12],
   });
+}
+
+function iconoPuntoSeguro(tipo) {
+  const simbolo = tipo === 'acopio' ? '📦' : tipo === 'ambos' ? '🏠' : '⌂';
+  return L.divIcon({
+    className: '',
+    html: `<div class="pas-albergue">${simbolo}</div>`,
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+    popupAnchor: [0, -12],
+  });
+}
+
+function popupPuntoSeguro(p) {
+  const tipoTexto = ETIQUETA_TIPO_PUNTO[p.tipo] || 'Punto seguro';
+  return `
+    <div style="min-width:200px;font-family:inherit">
+      <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:#0284C7;margin-bottom:2px">${esc(tipoTexto)}</div>
+      <div style="font-size:14px;font-weight:800;margin-bottom:4px">${esc(p.nombre)}</div>
+      <div style="font-size:12px;line-height:1.45">
+        <b>${esc(p.canton)}</b> · ${esc(p.sector)}<br/>
+        ${p.capacidad != null ? `Capacidad aprox.: <b>${esc(p.capacidad)}</b> personas<br/>` : ''}
+        ${p.organizacion ? `Entidad: <b>${esc(p.organizacion)}</b><br/>` : ''}
+        ${p.horario ? `Horario: ${esc(p.horario)}<br/>` : ''}
+        ${p.contacto ? `Contacto: ${esc(p.contacto)}` : ''}
+      </div>
+    </div>`;
 }
 
 export function popupReporte(r) {
@@ -52,6 +80,7 @@ export default function MapaMonitoreo({
   wrf,
   cantones,
   reportes,
+  puntosSeguros = [],
   paso,
   capas,
   seleccionId,
@@ -79,6 +108,7 @@ export default function MapaMonitoreo({
     grupos.current = {
       cantones: L.layerGroup(),
       lluvia: L.layerGroup(),
+      puntosSeguros: L.layerGroup(),
       reportes: L.layerGroup(),
     };
     mapa.current = m;
@@ -121,13 +151,15 @@ export default function MapaMonitoreo({
   useEffect(() => {
     const m = mapa.current;
     if (!m) return;
-    ['cantones', 'lluvia', 'reportes'].forEach((k) => {
+    ['cantones', 'lluvia', 'puntosSeguros', 'reportes'].forEach((k) => {
       const g = grupos.current[k];
+      if (!g) return;
       if (capas[k] && !m.hasLayer(g)) g.addTo(m);
       if (!capas[k] && m.hasLayer(g)) m.removeLayer(g);
     });
-    grupos.current.reportes.eachLayer((l) => l.bringToFront && l.bringToFront());
-  }, [capas, cantones, wrf]);
+    grupos.current.puntosSeguros?.eachLayer((l) => l.bringToFront && l.bringToFront());
+    grupos.current.reportes?.eachLayer((l) => l.bringToFront && l.bringToFront());
+  }, [capas, cantones, wrf, puntosSeguros]);
 
   useEffect(() => {
     const g = grupos.current.cantones;
@@ -150,6 +182,21 @@ export default function MapaMonitoreo({
     if (!g || !wrf) return;
     dibujarLluvia(g, wrf, paso, renderer.current);
   }, [wrf, paso]);
+
+  useEffect(() => {
+    const g = grupos.current.puntosSeguros;
+    if (!g) return;
+    g.clearLayers();
+    (puntosSeguros || []).forEach((p) => {
+      if (!Number.isFinite(Number(p.lat)) || !Number.isFinite(Number(p.lon))) return;
+      L.marker([Number(p.lat), Number(p.lon)], {
+        icon: iconoPuntoSeguro(p.tipo),
+        riseOnHover: true,
+      })
+        .bindPopup(popupPuntoSeguro(p))
+        .addTo(g);
+    });
+  }, [puntosSeguros]);
 
   useEffect(() => {
     const g = grupos.current.reportes;
@@ -179,6 +226,5 @@ export default function MapaMonitoreo({
 
   return <div ref={contenedor} className="h-full w-full flex-1" aria-label="Mapa interactivo de monitoreo" />;
 }
-
 
 
