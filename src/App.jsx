@@ -5,6 +5,7 @@ import { iniciarSincronizacion } from './lib/reportes.js';
 import Login from './pages/Login.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Reportar from './pages/Reportar.jsx';
+import PuntosSeguros from './pages/PuntosSeguros.jsx';
 import Comunidad from './pages/Comunidad.jsx';
 import Restablecer from './pages/Restablecer.jsx';
 import Admin from './pages/Admin.jsx';
@@ -52,10 +53,11 @@ export default function App() {
           <Route path="/restablecer" element={<Restablecer />} />
           <Route path="/dashboard" element={<Protegida><Dashboard /></Protegida>} />
           <Route path="/reportar" element={<Protegida><Reportar /></Protegida>} />
+          <Route path="/puntos-seguros" element={<Protegida><PuntosSeguros /></Protegida>} />
           <Route path="/comunidad" element={<Comunidad />} />
-          <Route path="*" element={<RedirigirInicio />} />
           <Route path="/admin" element={<SoloAdmin><Admin /></SoloAdmin>} />
           <Route path="/admin/solicitudes" element={<SoloAdmin><SolicitudesEdicion /></SoloAdmin>} />
+          <Route path="*" element={<RedirigirInicio />} />
         </Routes>
       </HashRouter>
     </AuthProvider>
