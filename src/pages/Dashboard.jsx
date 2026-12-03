@@ -15,7 +15,6 @@ import { LogoPAS, NombrePAS, InsigniaModoDatos } from '../components/Marca.jsx';
 import MapaMonitoreo from '../components/MapaMonitoreo.jsx';
 import TimelineWRF from '../components/TimelineWRF.jsx';
 import PanelTriaje from '../components/PanelTriaje.jsx';
-import PanelAdmin from '../components/PanelAdmin.jsx';
 
 function Kpi({ titulo, valor, color, texto = 'text-white', sub }) {
   return (
@@ -35,7 +34,7 @@ export default function Dashboard() {
   const reportes = useReportes();
   const estadoSync = useEstadoReportes();
   const clima = useDatosClima();
-  const [umbral, setUmbral] = useUmbral();
+  const [umbral] = useUmbral();
 
   const [paso, setPaso] = useState(0);
   const [capas, setCapas] = useState({ cantones: true, lluvia: true, reportes: true });
@@ -43,7 +42,6 @@ export default function Dashboard() {
   const [timelineAbierto, setTimelineAbierto] = useState(true);
   const [mapaPantallaCompleta, setMapaPantallaCompleta] = useState(false);
   const [seleccionId, setSeleccionId] = useState(null);
-  const [adminAbierto, setAdminAbierto] = useState(false);
   const [vistaMovil, setVistaMovil] = useState('mapa'); // mapa | reportes
   const [enLinea, setEnLinea] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
 
@@ -137,13 +135,12 @@ export default function Dashboard() {
               </span>
 
               {esAdmin && (
-                <button
-                  type="button"
-                  onClick={() => setAdminAbierto(true)}
-                  className="min-h-[36px] rounded-xl bg-pizarra-700 px-3 text-xs font-bold hover:bg-pizarra-600 sm:text-sm"
+                <Link
+                  to="/admin"
+                  className="inline-flex min-h-[36px] items-center rounded-xl bg-pizarra-700 px-3 text-xs font-bold hover:bg-pizarra-600 sm:text-sm"
                 >
                   ⚙ Administración
-                </button>
+                </Link>
               )}
 
               <button
@@ -311,16 +308,8 @@ export default function Dashboard() {
           <PanelTriaje usuario={usuario} reportes={reportes} seleccionId={seleccionId} onSeleccion={seleccionar} />
         </aside>
       </main>
-
-      {esAdmin && (
-        <PanelAdmin
-          abierto={adminAbierto}
-          onCerrar={() => setAdminAbierto(false)}
-          umbral={umbral}
-          setUmbral={setUmbral}
-        />
-      )}
     </div>
   );
 }
+
 
