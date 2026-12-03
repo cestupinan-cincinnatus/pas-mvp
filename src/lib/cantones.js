@@ -1,4 +1,4 @@
-// Límites cantonales: intenta vía servidor (/api/inamhi) y, si falla o no hay señal, usa respaldo de Guayas.
+// Límites cantonales: intenta vía servidor (/api/inamhi) y, si acaso falla o no hay señal, usa respaldo de Guayas.
 
 const poli = (nombre, coords) => ({
   type: 'Feature',
