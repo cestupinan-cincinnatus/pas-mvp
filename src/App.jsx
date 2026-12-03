@@ -7,6 +7,17 @@ import Dashboard from './pages/Dashboard.jsx';
 import Reportar from './pages/Reportar.jsx';
 import Comunidad from './pages/Comunidad.jsx';
 import Restablecer from './pages/Restablecer.jsx';
+import Admin from './pages/Admin.jsx';
+import SolicitudesEdicion from './pages/SolicitudesEdicion.jsx';
+
+function SoloAdmin({ children }) {
+  const { usuario, cargando } = useAuth();
+  const loc = useLocation();
+  if (cargando) return <Cargando />;
+  if (!usuario) return <Navigate to="/login" replace state={{ desde: loc.pathname }} />;
+  if (usuario.rol !== 'admin') return <Navigate to="/dashboard" replace />;
+  return children;
+}
 
 const Cargando = () => <div className="p-8 text-center text-slate-500">Cargando…</div>;
 
@@ -43,6 +54,8 @@ export default function App() {
           <Route path="/reportar" element={<Protegida><Reportar /></Protegida>} />
           <Route path="/comunidad" element={<Comunidad />} />
           <Route path="*" element={<RedirigirInicio />} />
+          <Route path="/admin" element={<SoloAdmin><Admin /></SoloAdmin>} />
+          <Route path="/admin/solicitudes" element={<SoloAdmin><SolicitudesEdicion /></SoloAdmin>} />
         </Routes>
       </HashRouter>
     </AuthProvider>
