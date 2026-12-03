@@ -1,6 +1,4 @@
 // Carga, validación y generación de respaldo de la malla WRF (INAMHI).
-import { URL_WRF, PROXY_WRF } from './config.js';
-
 export const MALLA_REF = { lat0: 1.5, lon0: -81, paso: 0.1, filas: 65, cols: 59 };
 
 /** Coordenadas de la esquina superior-izquierda de la celda (fila, col). */
@@ -21,7 +19,6 @@ export function validarWRF(json) {
   if (!malla || !Array.isArray(pasos) || !Array.isArray(valores)) return false;
   if (pasos.length === 0 || valores.length !== pasos.length) return false;
   const esperado = malla.filas * malla.cols;
-  // Cada paso puede venir plano (filas*cols) o como matriz [fila][col].
   const p0 = valores[0];
   if (!Array.isArray(p0)) return false;
   if (Array.isArray(p0[0])) return p0.length === malla.filas;
@@ -35,7 +32,10 @@ export function valorCelda(json, paso, fila, col) {
   return datos[fila * json.malla.cols + col];
 }
 
-async function fetchConTimeout(url, ms = 6000) {
+async function fetchConTimeout(url, ms = 7000) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('SIN_RED');
+  }
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), ms);
   try {
@@ -48,11 +48,15 @@ async function fetchConTimeout(url, ms = 6000) {
 }
 
 /**
- * Híbrido: intenta fetch directo, luego proxy de desarrollo y, si todo falla,
+ * Consulta primero el endpoint propio en servidor (/api/inamhi) y, si falla o no hay señal,
  * activa silenciosamente la simulación. Retorna { datos, modo }.
  */
 export async function cargarWRF() {
-  for (const url of [URL_WRF, PROXY_WRF]) {
+  const rutas = import.meta.env.DEV
+    ? ['/api/inamhi/inamhi?tipo=wrf', '/proxy-inamhi/wp-json/inamhi-mapa/v1/wrf-malla']
+    : ['/api/inamhi/inamhi?tipo=wrf'];
+
+  for (const url of rutas) {
     try {
       const json = await fetchConTimeout(url);
       if (validarWRF(json)) return { datos: json, modo: 'vivo' };
@@ -65,20 +69,16 @@ export async function cargarWRF() {
 
 // ---------- Generador de respaldo ----------
 
-// PRNG determinista para que la demo siempre luzca igual.
 function mulberry32(a) {
   return function () {
-    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
-/**
- * Genera datos con la MISMA estructura que el endpoint real (65x59, 18 pasos, valores planos).
- * Simula un sistema de lluvia intenso sobre la cuenca del Guayas que se desplaza y se intensifica.
- */
 export function generarWRFSimulado(inicio = new Date()) {
   const m = MALLA_REF;
   const rnd = mulberry32(20261126);
@@ -90,12 +90,11 @@ export function generarWRFSimulado(inicio = new Date()) {
     pasos.push(toIsoLocal(d, -5));
   }
 
-  // Núcleos de lluvia (centro lat/lon, radio en grados, intensidad máx en mm/3h)
   const nucleos = [
-    { lat: -2.0, lon: -79.8, r: 0.9, mm: 38, vLat: 0.03, vLon: 0.05, pico: 9 },  // Guayas
-    { lat: -1.6, lon: -79.4, r: 0.7, mm: 30, vLat: 0.02, vLon: 0.03, pico: 11 }, // Los Ríos
-    { lat: -2.9, lon: -79.6, r: 0.6, mm: 22, vLat: -0.01, vLon: 0.02, pico: 6 }, // sur
-    { lat: -0.6, lon: -79.5, r: 0.8, mm: 18, vLat: 0.0, vLon: 0.03, pico: 14 },  // norte
+    { lat: -2.0, lon: -79.8, r: 0.9, mm: 38, vLat: 0.03, vLon: 0.05, pico: 9 },
+    { lat: -1.6, lon: -79.4, r: 0.7, mm: 30, vLat: 0.02, vLon: 0.03, pico: 11 },
+    { lat: -2.9, lon: -79.6, r: 0.6, mm: 22, vLat: -0.01, vLon: 0.02, pico: 6 },
+    { lat: -0.6, lon: -79.5, r: 0.8, mm: 18, vLat: 0.0, vLon: 0.03, pico: 14 },
   ];
 
   const valores = [];
@@ -109,12 +108,11 @@ export function generarWRFSimulado(inicio = new Date()) {
           const cLat = n.lat + n.vLat * p;
           const cLon = n.lon + n.vLon * p;
           const dist2 = (lat - cLat) ** 2 + (lon - cLon) ** 2;
-          const ciclo = Math.exp(-((p - n.pico) ** 2) / 26); // crece y decae
+          const ciclo = Math.exp(-((p - n.pico) ** 2) / 26);
           mm += n.mm * ciclo * Math.exp(-dist2 / (2 * (n.r / 1.6) ** 2));
         }
-        mm *= 0.75 + rnd() * 0.5; // textura
-        let dec = Math.round(mm * 10);
-        // Océano muy al oeste o celdas sin dato → null; sin lluvia → 0
+        mm *= 0.75 + rnd() * 0.5;
+        const dec = Math.round(mm * 10);
         if (lon < -80.7 && lat > -1.0) plano[f * m.cols + c] = null;
         else plano[f * m.cols + c] = dec < 1 ? 0 : dec;
       }
@@ -156,7 +154,6 @@ export function formatoPaso(iso) {
   }
 }
 
-/** Máximo de lluvia (mm) en toda la malla para un paso. Útil para el badge de alerta. */
 export function maximoPaso(json, paso) {
   let max = 0;
   const { filas, cols } = json.malla;
