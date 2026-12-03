@@ -1,7 +1,10 @@
-// Carga, validación y generación de respaldo de la malla WRF (INAMHI).
+// Carga, validación, caché/histórico local y respaldo de la malla WRF (INAMHI).
 export const MALLA_REF = { lat0: 1.5, lon0: -81, paso: 0.1, filas: 65, cols: 59 };
 
-/** Coordenadas de la esquina superior-izquierda de la celda (fila, col). */
+const CLAVE_WRF_ULTIMO = 'pas.wrf.ultimo.v1';
+const CLAVE_WRF_HISTORICO = 'pas.wrf.historico.v1';
+const MAX_HISTORICO = 10;
+
 export function coordenadaCelda(malla, fila, col) {
   return {
     lat: malla.lat0 - fila * malla.paso,
@@ -9,10 +12,8 @@ export function coordenadaCelda(malla, fila, col) {
   };
 }
 
-/** Convierte décimas de mm a mm reales. */
 export const aMilimetros = (v) => v / 10;
 
-/** Valida forma básica de la respuesta. */
 export function validarWRF(json) {
   if (!json || json.ok === false) return false;
   const { malla, pasos, valores } = json;
@@ -25,11 +26,56 @@ export function validarWRF(json) {
   return p0.length === esperado;
 }
 
-/** Devuelve el valor (décimas de mm) de una celda en un paso, sea plano o matricial. */
 export function valorCelda(json, paso, fila, col) {
   const datos = json.valores[paso];
   if (Array.isArray(datos[0])) return datos[fila]?.[col];
   return datos[fila * json.malla.cols + col];
+}
+
+function leerStorage(clave) {
+  try {
+    const raw = localStorage.getItem(clave);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function escribirStorage(clave, valor) {
+  try {
+    localStorage.setItem(clave, JSON.stringify(valor));
+  } catch {
+    /* ignora si el almacenamiento está lleno o bloqueado */
+  }
+}
+
+function claveCorrida(json) {
+  return String(json?.generada || json?.pasos?.[0] || '');
+}
+
+function guardarEnHistorico(json) {
+  if (!validarWRF(json)) return;
+  escribirStorage(CLAVE_WRF_ULTIMO, json);
+
+  const actual = leerStorage(CLAVE_WRF_HISTORICO);
+  const lista = Array.isArray(actual) ? actual.filter(validarWRF) : [];
+  const idNueva = claveCorrida(json);
+  const entrada = {
+    id: idNueva || `corrida-${Date.now()}`,
+    guardadaEn: new Date().toISOString(),
+    generada: json.generada || json.pasos?.[0] || new Date().toISOString(),
+    datos: json,
+  };
+
+  const sinDuplicado = idNueva ? lista.filter((item) => item.id !== idNueva) : lista;
+  const actualizada = [entrada, ...sinDuplicado].slice(0, MAX_HISTORICO);
+  escribirStorage(CLAVE_WRF_HISTORICO, actualizada);
+}
+
+export function obtenerHistoricoWRF() {
+  const actual = leerStorage(CLAVE_WRF_HISTORICO);
+  if (!Array.isArray(actual)) return [];
+  return actual.filter((item) => item && validarWRF(item.datos));
 }
 
 async function fetchConTimeout(url, ms = 7000) {
@@ -47,10 +93,6 @@ async function fetchConTimeout(url, ms = 7000) {
   }
 }
 
-/**
- * Consulta primero el endpoint propio en servidor (/api/inamhi) y, si falla o no hay señal,
- * activa silenciosamente la simulación. Retorna { datos, modo }.
- */
 export async function cargarWRF() {
   const rutas = import.meta.env.DEV
     ? ['/api/inamhi/inamhi?tipo=wrf', '/proxy-inamhi/wp-json/inamhi-mapa/v1/wrf-malla']
@@ -59,15 +101,22 @@ export async function cargarWRF() {
   for (const url of rutas) {
     try {
       const json = await fetchConTimeout(url);
-      if (validarWRF(json)) return { datos: json, modo: 'vivo' };
+      if (validarWRF(json)) {
+        guardarEnHistorico(json);
+        return { datos: json, modo: 'vivo' };
+      }
     } catch (_) {
-      /* silencioso: se intenta la siguiente vía o el respaldo */
+      /* silencioso: se intenta respaldo local o simulación */
     }
   }
+
+  const ultimoGuardado = leerStorage(CLAVE_WRF_ULTIMO);
+  if (validarWRF(ultimoGuardado)) {
+    return { datos: ultimoGuardado, modo: 'historico' };
+  }
+
   return { datos: generarWRFSimulado(), modo: 'simulacion' };
 }
-
-// ---------- Generador de respaldo ----------
 
 function mulberry32(a) {
   return function () {
