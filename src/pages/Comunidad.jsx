@@ -4,6 +4,7 @@ import { LogoPAS, NombrePAS, InsigniaModoDatos } from '../components/Marca.jsx';
 import MapaPreventivo from '../components/MapaPreventivo.jsx';
 import { ESCALA_LLUVIA } from '../lib/config.js';
 import { useDatosClima } from '../lib/useDatosClima.js';
+import { usePuntosSeguros } from '../lib/puntosSeguros.js';
 import { leerUmbral } from '../lib/umbral.js';
 import { useAuth } from '../lib/auth.js';
 
@@ -206,6 +207,7 @@ export default function Comunidad() {
   const { usuario } = useAuth();
   const [tab, setTab] = useState('directorio');
   const clima = useDatosClima();
+  const puntosSeguros = usePuntosSeguros();
   const umbral = leerUmbral();
 
   return (
@@ -216,9 +218,14 @@ export default function Comunidad() {
           <NombrePAS subtitulo={false} />
           <div className="ml-auto flex items-center gap-2">
             {usuario && (
-              <Link to="/reportar" className="hidden rounded-xl bg-cian px-4 py-2.5 text-sm font-bold sm:block">
-                Formulario de campo
-              </Link>
+              <>
+                <Link to="/reportar" className="hidden rounded-xl bg-cian px-4 py-2.5 text-sm font-bold sm:block">
+                  Formulario de campo
+                </Link>
+                <Link to="/puntos-seguros" className="hidden rounded-xl bg-white/10 px-3.5 py-2.5 text-sm font-bold hover:bg-white/20 md:block">
+                  Puntos seguros
+                </Link>
+              </>
             )}
             <Link
               to={usuario ? '/dashboard' : '/login'}
@@ -283,18 +290,25 @@ export default function Comunidad() {
         )}
 
         {tab === 'mapa' && (
-          <section>
+          <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h1 className="text-2xl font-black">Mapa preventivo</h1>
-                <p className="text-slate-600">Zonas con lluvia intensa pronosticada (≥ {umbral} mm en 3 h) y puntos seguros.</p>
+                <p className="text-slate-600">Zonas con lluvia intensa pronosticada (≥ {umbral} mm en 3 h), albergues y centros de acopio.</p>
               </div>
               <InsigniaModoDatos modo={clima.modo} />
             </div>
-            <div className="mt-3 h-[58vh] min-h-[360px] overflow-hidden rounded-2xl border-2 border-slate-300 shadow">
-              <MapaPreventivo wrf={clima.wrf} cantones={clima.cantones} umbral={umbral} />
+
+            <div className="h-[58vh] min-h-[360px] overflow-hidden rounded-2xl border-2 border-slate-300 shadow">
+              <MapaPreventivo
+                wrf={clima.wrf}
+                cantones={clima.cantones}
+                puntosSeguros={puntosSeguros}
+                umbral={umbral}
+              />
             </div>
-            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
               <span className="flex items-center gap-2 font-bold">
                 <i className="flex h-6 w-6 items-center justify-center rounded-md bg-cian text-xs text-white">⌂</i> Albergue / punto seguro
               </span>
@@ -305,8 +319,28 @@ export default function Comunidad() {
                 </span>
               ))}
             </div>
-            <p className="mt-3 text-xs text-slate-500">
-              Por privacidad, este mapa no muestra datos ni ubicaciones de familias que han reportado afectaciones. Los albergues mostrados son de demostración.
+
+            <div className="flex flex-wrap gap-2 pt-1">
+              <a
+                href="https://alertasecuador.gob.ec/el_nino/zonas-expuestas/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-xl bg-white px-3.5 py-2 text-xs font-extrabold text-pizarra shadow-xs ring-1 ring-slate-300 hover:bg-slate-50"
+              >
+                Alertas Ecuador: Zonas expuestas ↗
+              </a>
+              <a
+                href="https://alertasecuador.gob.ec/el_nino/alista-tu-plan-familiar/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-xl bg-white px-3.5 py-2 text-xs font-extrabold text-pizarra shadow-xs ring-1 ring-slate-300 hover:bg-slate-50"
+              >
+                Alertas Ecuador: Plan familiar ↗
+              </a>
+            </div>
+
+            <p className="text-xs text-slate-500">
+              Por privacidad, este mapa no muestra datos ni ubicaciones de familias que han reportado afectaciones. Los puntos marcados corresponden a albergues o centros de acopio registrados o de referencia.
             </p>
           </section>
         )}

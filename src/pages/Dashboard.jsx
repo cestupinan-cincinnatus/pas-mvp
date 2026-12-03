@@ -8,6 +8,7 @@ import {
   useEstadoReportes,
   useReportes,
 } from '../lib/reportes.js';
+import { usePuntosSeguros } from '../lib/puntosSeguros.js';
 import { useDatosClima } from '../lib/useDatosClima.js';
 import { useUmbral } from '../lib/umbral.js';
 import { maximoPaso } from '../lib/wrf.js';
@@ -32,12 +33,13 @@ export default function Dashboard() {
   const { usuario, cerrarSesion, requiereConfirmacion, confirmarContinuidad } = useAuth();
   const nav = useNavigate();
   const reportes = useReportes();
+  const puntosSeguros = usePuntosSeguros();
   const estadoSync = useEstadoReportes();
   const clima = useDatosClima();
   const [umbral] = useUmbral();
 
   const [paso, setPaso] = useState(0);
-  const [capas, setCapas] = useState({ cantones: true, lluvia: true, reportes: true });
+  const [capas, setCapas] = useState({ cantones: true, lluvia: true, puntosSeguros: true, reportes: true });
   const [capasAbiertas, setCapasAbiertas] = useState(false);
   const [timelineAbierto, setTimelineAbierto] = useState(true);
   const [mapaPantallaCompleta, setMapaPantallaCompleta] = useState(false);
@@ -165,6 +167,9 @@ export default function Dashboard() {
               <Link to="/reportar" className="btn-primario !min-h-[44px] !px-3 !text-sm sm:!min-h-[50px]">
                 ＋ Nuevo reporte
               </Link>
+              <Link to="/puntos-seguros" className="btn-claro !min-h-[44px] !px-3 !text-sm sm:!min-h-[50px]">
+                ＋ Punto seguro
+              </Link>
               <button
                 type="button"
                 onClick={() => setVistaMovil('reportes')}
@@ -218,6 +223,7 @@ export default function Dashboard() {
             wrf={clima.wrf}
             cantones={clima.cantones}
             reportes={reportes}
+            puntosSeguros={puntosSeguros}
             paso={paso}
             capas={capas}
             seleccionId={seleccionId}
@@ -248,10 +254,11 @@ export default function Dashboard() {
             </button>
 
             {capasAbiertas && (
-              <div className="mt-1.5 w-48 rounded-xl bg-pizarra/95 p-2.5 text-humo shadow-2xl ring-1 ring-white/10 sm:w-52 sm:p-3">
+              <div className="mt-1.5 w-52 rounded-xl bg-pizarra/95 p-2.5 text-humo shadow-2xl ring-1 ring-white/10 sm:w-56 sm:p-3">
                 {[
                   ['cantones', 'Límites cantonales'],
                   ['lluvia', 'Pronóstico WRF'],
+                  ['puntosSeguros', 'Puntos seguros / acopio'],
                   ['reportes', 'Reportes PAS'],
                 ].map(([k, t]) => (
                   <label
