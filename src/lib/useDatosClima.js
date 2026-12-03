@@ -1,3 +1,4 @@
+//Push para eliminar inconsistencias
 import { useCallback, useEffect, useState } from 'react';
 import { cargarWRF, obtenerHistoricoWRF } from './wrf.js';
 import { cargarCantones } from './cantones.js';
