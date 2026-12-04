@@ -38,6 +38,17 @@ function iconoPuntoSeguro(tipo) {
   });
 }
 
+function iconoPreAlerta(estado) {
+  const opacidad = estado === 'en_triaje' ? '0.95' : '0.82';
+  return L.divIcon({
+    className: '',
+    html: `<div style="display:flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:999px;background:#7C3AED;color:#fff;font-size:10px;font-weight:900;border:2px dashed #EDE9FE;box-shadow:0 2px 6px rgba(0,0,0,.35);opacity:${opacidad}">PRE</div>`,
+    iconSize: [26, 26],
+    iconAnchor: [13, 13],
+    popupAnchor: [0, -12],
+  });
+}
+
 function popupPuntoSeguro(p) {
   const tipoTexto = ETIQUETA_TIPO_PUNTO[p.tipo] || 'Punto seguro';
   return `
@@ -50,6 +61,24 @@ function popupPuntoSeguro(p) {
         ${p.organizacion ? `Entidad: <b>${esc(p.organizacion)}</b><br/>` : ''}
         ${p.horario ? `Horario: ${esc(p.horario)}<br/>` : ''}
         ${p.contacto ? `Contacto: ${esc(p.contacto)}` : ''}
+      </div>
+    </div>`;
+}
+
+function popupPreAlerta(pa) {
+  return `
+    <div style="min-width:210px;font-family:inherit">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px">
+        <span style="background:#7C3AED;color:#fff;font-weight:800;font-size:10px;padding:2px 8px;border-radius:999px">PRE-ALERTA TELEGRAM</span>
+        <strong style="font-size:12px">${esc(pa.codigo || `PRE-${pa.id}`)}</strong>
+      </div>
+      <div style="font-size:12px;line-height:1.45">
+        <b>${esc(pa.canton)}</b> · ${esc(pa.sector)}<br/>
+        ${pa.referencia ? `Ref.: ${esc(pa.referencia)}<br/>` : ''}
+        Estado revisión: <b>${esc(pa.estado === 'en_triaje' ? 'En triaje' : 'Pendiente de revisión')}</b><br/>
+        ${pa.personas_estimadas ? `Personas estimadas: <b>${esc(pa.personas_estimadas)}</b><br/>` : ''}
+        ${pa.personas_atrapadas ? `<b style="color:#DC2626">Posibles personas atrapadas</b><br/>` : ''}
+        ${pa.relato ? `Relato: <i>"${esc(pa.relato)}"</i>` : ''}
       </div>
     </div>`;
 }
@@ -81,6 +110,7 @@ export default function MapaMonitoreo({
   cantones,
   reportes,
   puntosSeguros = [],
+  preAlertas = [],
   paso,
   capas,
   seleccionId,
@@ -109,6 +139,7 @@ export default function MapaMonitoreo({
       cantones: L.layerGroup(),
       lluvia: L.layerGroup(),
       puntosSeguros: L.layerGroup(),
+      preAlertas: L.layerGroup(),
       reportes: L.layerGroup(),
     };
     mapa.current = m;
@@ -151,15 +182,16 @@ export default function MapaMonitoreo({
   useEffect(() => {
     const m = mapa.current;
     if (!m) return;
-    ['cantones', 'lluvia', 'puntosSeguros', 'reportes'].forEach((k) => {
+    ['cantones', 'lluvia', 'puntosSeguros', 'preAlertas', 'reportes'].forEach((k) => {
       const g = grupos.current[k];
       if (!g) return;
       if (capas[k] && !m.hasLayer(g)) g.addTo(m);
       if (!capas[k] && m.hasLayer(g)) m.removeLayer(g);
     });
     grupos.current.puntosSeguros?.eachLayer((l) => l.bringToFront && l.bringToFront());
+    grupos.current.preAlertas?.eachLayer((l) => l.bringToFront && l.bringToFront());
     grupos.current.reportes?.eachLayer((l) => l.bringToFront && l.bringToFront());
-  }, [capas, cantones, wrf, puntosSeguros]);
+  }, [capas, cantones, wrf, puntosSeguros, preAlertas]);
 
   useEffect(() => {
     const g = grupos.current.cantones;
@@ -199,6 +231,21 @@ export default function MapaMonitoreo({
   }, [puntosSeguros]);
 
   useEffect(() => {
+    const g = grupos.current.preAlertas;
+    if (!g) return;
+    g.clearLayers();
+    (preAlertas || []).forEach((pa) => {
+      if (!Number.isFinite(Number(pa.lat)) || !Number.isFinite(Number(pa.lon))) return;
+      L.marker([Number(pa.lat), Number(pa.lon)], {
+        icon: iconoPreAlerta(pa.estado),
+        riseOnHover: true,
+      })
+        .bindPopup(popupPreAlerta(pa))
+        .addTo(g);
+    });
+  }, [preAlertas]);
+
+  useEffect(() => {
     const g = grupos.current.reportes;
     if (!g) return;
     g.clearLayers();
@@ -226,5 +273,4 @@ export default function MapaMonitoreo({
 
   return <div ref={contenedor} className="h-full w-full flex-1" aria-label="Mapa interactivo de monitoreo" />;
 }
-
 
