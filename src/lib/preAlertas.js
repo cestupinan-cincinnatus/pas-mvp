@@ -1,0 +1,175 @@
+import { useEffect, useState } from 'react';
+import { supabase } from './supabase.js';
+
+const CLAVE_CACHE_PRE_ALERTAS = 'pas.pre_alertas.cache.v1';
+
+export const ETIQUETA_ESTADO_PRE_ALERTA = {
+  pendiente_revision: 'Pendiente de revisión',
+  en_triaje: 'En triaje',
+  confirmada: 'Confirmada',
+  descartada: 'Descartada',
+};
+
+function leerCache() {
+  try {
+    const raw = localStorage.getItem(CLAVE_CACHE_PRE_ALERTAS);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function guardarCache(lista) {
+  try {
+    localStorage.setItem(CLAVE_CACHE_PRE_ALERTAS, JSON.stringify(lista));
+  } catch {
+    /* ignora si el almacenamiento está lleno */
+  }
+}
+
+let suscriptores = new Set();
+let snapshot = leerCache();
+
+function emitir(nuevaLista) {
+  snapshot = Array.isArray(nuevaLista) ? nuevaLista : [];
+  guardarCache(snapshot);
+  suscriptores.forEach((fn) => fn(snapshot));
+}
+
+export async function cargarPreAlertas({ incluirCerradas = false } = {}) {
+  try {
+    let query = supabase
+      .from('pre_alertas')
+      .select(
+        'id, id_cliente, codigo, telegram_chat_id, telegram_message_id, telegram_usuario, canton, sector, referencia, lat, lon, contacto, telefono, relato, foto_url, personas_estimadas, nivel_agua_estimado, estado_vivienda_estimado, personas_atrapadas, vulnerables_estimados, prioridad_sugerida, estado, motivo_descarte, revisado_por, revisado_en, reporte_id, creado'
+      )
+      .order('creado', { ascending: false });
+
+    if (!incluirCerradas) {
+      query = query.in('estado', ['pendiente_revision', 'en_triaje']);
+    }
+
+    const { data, error } = await query;
+    if (error) throw error;
+    emitir(data || []);
+    return data || [];
+  } catch {
+    return snapshot;
+  }
+}
+
+export async function pasarPreAlertaATriaje(id) {
+  const { data, error } = await supabase
+    .from('pre_alertas')
+    .update({ estado: 'en_triaje' })
+    .eq('id', id)
+    .select()
+    .single();
+
+  if (error) throw error;
+  await cargarPreAlertas();
+  return data;
+}
+
+export async function descartarPreAlerta(id, motivo) {
+  const limpio = String(motivo || '').trim();
+  if (limpio.length < 3) {
+    throw new Error('Escribe un motivo de descarte de al menos 3 caracteres.');
+  }
+
+  const { data, error } = await supabase
+    .from('pre_alertas')
+    .update({
+      estado: 'descartada',
+      motivo_descarte: limpio,
+    })
+    .eq('id', id)
+    .select()
+    .single();
+
+  if (error) throw error;
+  await cargarPreAlertas();
+  return data;
+}
+
+/**
+ * Promueve una pre-alerta validada a reporte oficial en public.reportes
+ * y vincula el reporte_id resultante en public.pre_alertas.
+ */
+export async function confirmarPreAlertaComoReporte(preAlerta, datosTriaje, usuario) {
+  if (!usuario?.id) {
+    throw new Error('Debes tener una sesión activa para confirmar pre-alertas.');
+  }
+
+  const personas = Number(datosTriaje.personas ?? preAlerta.personas_estimadas ?? 1);
+  if (!Number.isInteger(personas) || personas < 1) {
+    throw new Error('La cantidad de personas debe ser un número entero mayor o igual a 1.');
+  }
+
+  const nuevoReporte = {
+    canton: String(datosTriaje.canton ?? preAlerta.canton ?? '').trim(),
+    sector: String(datosTriaje.sector ?? preAlerta.sector ?? '').trim(),
+    lat: Number(datosTriaje.lat ?? preAlerta.lat),
+    lon: Number(datosTriaje.lon ?? preAlerta.lon),
+    contacto: String(datosTriaje.contacto ?? preAlerta.contacto ?? preAlerta.telegram_usuario ?? 'Vecino Telegram').trim(),
+    telefono: String(datosTriaje.telefono ?? preAlerta.telefono ?? 'Sin teléfono').trim(),
+    personas,
+    nivel_agua: datosTriaje.nivel_agua ?? preAlerta.nivel_agua_estimado ?? 'patio_calle',
+    estado_vivienda: datosTriaje.estado_vivienda ?? preAlerta.estado_vivienda_estimado ?? 'sin_dano',
+    personas_atrapadas: Boolean(datosTriaje.personas_atrapadas ?? preAlerta.personas_atrapadas ?? false),
+    vulnerables: Array.isArray(datosTriaje.vulnerables)
+      ? datosTriaje.vulnerables
+      : preAlerta.vulnerables_estimados || [],
+    prioridad: datosTriaje.prioridad ?? preAlerta.prioridad_sugerida ?? 'amarillo',
+    estado: 'pendiente',
+    foto_url: datosTriaje.foto_url ?? preAlerta.foto_url ?? null,
+    creado_por: usuario.id,
+  };
+
+  if (!nuevoReporte.canton || !nuevoReporte.sector) {
+    throw new Error('Cantón y sector son obligatorios para generar el reporte oficial.');
+  }
+
+  const { data: reporteCreado, error: errReporte } = await supabase
+    .from('reportes')
+    .insert(nuevoReporte)
+    .select('id, codigo')
+    .single();
+
+  if (errReporte) throw errReporte;
+
+  const { data: preActualizada, error: errPre } = await supabase
+    .from('pre_alertas')
+    .update({
+      estado: 'confirmada',
+      reporte_id: reporteCreado.id,
+    })
+    .eq('id', preAlerta.id)
+    .select()
+    .single();
+
+  if (errPre) throw errPre;
+
+  await cargarPreAlertas();
+  return { reporte: reporteCreado, preAlerta: preActualizada };
+}
+
+export function usePreAlertas() {
+  const [lista, setLista] = useState(snapshot);
+
+  useEffect(() => {
+    suscriptores.add(setLista);
+    cargarPreAlertas();
+
+    const onOnline = () => cargarPreAlertas();
+    window.addEventListener('online', onOnline);
+
+    return () => {
+      suscriptores.delete(setLista);
+      window.removeEventListener('online', onOnline);
+    };
+  }, []);
+
+  return lista;
+}
