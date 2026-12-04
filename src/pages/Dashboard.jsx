@@ -175,6 +175,9 @@ export default function Dashboard() {
               <Link to="/reportar" className="btn-primario !min-h-[44px] !px-3 !text-sm sm:!min-h-[50px]">
                 ＋ Nuevo reporte
               </Link>
+              <Link to="/pre-alertas" className="btn-claro !min-h-[44px] !px-3 !text-sm sm:!min-h-[50px]">
+                Pre-alertas ({preAlertas.length})
+              </Link>
               <Link to="/puntos-seguros" className="btn-claro !min-h-[44px] !px-3 !text-sm sm:!min-h-[50px]">
                 ＋ Punto seguro
               </Link>
