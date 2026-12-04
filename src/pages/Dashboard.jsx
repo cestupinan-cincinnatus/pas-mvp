@@ -9,6 +9,7 @@ import {
   useReportes,
 } from '../lib/reportes.js';
 import { usePuntosSeguros } from '../lib/puntosSeguros.js';
+import { usePreAlertas } from '../lib/preAlertas.js';
 import { useDatosClima } from '../lib/useDatosClima.js';
 import { useUmbral } from '../lib/umbral.js';
 import { maximoPaso } from '../lib/wrf.js';
@@ -34,12 +35,19 @@ export default function Dashboard() {
   const nav = useNavigate();
   const reportes = useReportes();
   const puntosSeguros = usePuntosSeguros();
+  const preAlertas = usePreAlertas();
   const estadoSync = useEstadoReportes();
   const clima = useDatosClima();
   const [umbral] = useUmbral();
 
   const [paso, setPaso] = useState(0);
-  const [capas, setCapas] = useState({ cantones: true, lluvia: true, puntosSeguros: true, reportes: true });
+  const [capas, setCapas] = useState({
+    cantones: true,
+    lluvia: true,
+    puntosSeguros: true,
+    preAlertas: true,
+    reportes: true,
+  });
   const [capasAbiertas, setCapasAbiertas] = useState(false);
   const [timelineAbierto, setTimelineAbierto] = useState(true);
   const [mapaPantallaCompleta, setMapaPantallaCompleta] = useState(false);
@@ -224,6 +232,7 @@ export default function Dashboard() {
             cantones={clima.cantones}
             reportes={reportes}
             puntosSeguros={puntosSeguros}
+            preAlertas={preAlertas}
             paso={paso}
             capas={capas}
             seleccionId={seleccionId}
@@ -259,6 +268,7 @@ export default function Dashboard() {
                   ['cantones', 'Límites cantonales'],
                   ['lluvia', 'Pronóstico WRF'],
                   ['puntosSeguros', 'Puntos seguros / acopio'],
+                  ['preAlertas', `Pre-alertas Telegram (${preAlertas.length})`],
                   ['reportes', 'Reportes PAS'],
                 ].map(([k, t]) => (
                   <label
