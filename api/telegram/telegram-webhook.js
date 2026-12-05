@@ -13,13 +13,7 @@ const supabase =
     : null;
 
 async function enviarMensajeTelegram(chatId, texto) {
-  if (!TELEGRAM_BOT_TOKEN || !chatId) {
-    console.error('[TG] Falta TELEGRAM_BOT_TOKEN o chatId', {
-      hasToken: Boolean(TELEGRAM_BOT_TOKEN),
-      chatId,
-    });
-    return;
-  }
+  if (!TELEGRAM_BOT_TOKEN || !chatId) return;
   try {
     const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
       method: 'POST',
@@ -30,15 +24,11 @@ async function enviarMensajeTelegram(chatId, texto) {
         parse_mode: 'HTML',
       }),
     });
-    const data = await res.json().catch(() => null);
-    console.log('[TG] sendMessage respuesta:', {
-      httpStatus: res.status,
-      ok: data?.ok,
-      description: data?.description || null,
-      errorCode: data?.error_code || null,
-    });
+    if (!res.ok) {
+      console.error('Telegram sendMessage HTTP error:', res.status);
+    }
   } catch (err) {
-    console.error('[TG] Error de red en sendMessage:', err?.message || err);
+    console.error('Telegram sendMessage network error:', err?.message || 'unknown');
   }
 }
 
@@ -53,18 +43,18 @@ async function obtenerUrlFotoTelegram(fileId) {
     if (!filePath) return null;
     return `https://api.telegram.org/file/bot${TELEGRAM_BOT_TOKEN}/${filePath}`;
   } catch (err) {
-    console.error('[TG] Error obteniendo URL de foto:', err?.message || err);
+    console.error('Telegram getFile error:', err?.message || 'unknown');
     return null;
   }
 }
 
 /**
-- Extrae datos estructurados opcionales si el vecino envía líneas como:
-- Canton: Guayaquil
-- Sector: Pascuales
-- Personas: 4
-- Tel: 0999999999
-- Atrapados: si
+ * Extrae datos estructurados opcionales si el vecino envía líneas como:
+ * Canton: Guayaquil
+ * Sector: Pascuales
+ * Personas: 4
+ * Tel: 0999999999
+ * Atrapados: si
  */
 function analizarTextoCiudadano(texto) {
   const limpio = String(texto || '').trim();
@@ -129,20 +119,11 @@ export default async function handler(req, res) {
   if (TELEGRAM_WEBHOOK_SECRET) {
     const headerSecret = req.headers['x-telegram-bot-api-secret-token'];
     if (headerSecret !== TELEGRAM_WEBHOOK_SECRET) {
-      console.error('[TG] 401 secret mismatch:', {
-        hasHeader: Boolean(headerSecret),
-        lenHeader: headerSecret ? headerSecret.length : 0,
-        lenEnv: TELEGRAM_WEBHOOK_SECRET.length,
-      });
       return res.status(401).json({ ok: false, error: 'Token secreto inválido' });
     }
   }
 
   if (!supabase) {
-    console.error('[SB] Cliente Supabase no inicializado:', {
-      hasUrl: Boolean(SUPABASE_URL),
-      hasServiceKey: Boolean(SUPABASE_SERVICE_ROLE_KEY),
-    });
     return res.status(500).json({ ok: false, error: 'Faltan variables de Supabase en el servidor' });
   }
 
@@ -151,7 +132,6 @@ export default async function handler(req, res) {
     const msg = update?.message || update?.edited_message;
 
     if (!msg || !msg.chat?.id) {
-      console.log('[TG] Update ignorado sin msg.chat.id:', { updateId: update?.update_id });
       return res.status(200).json({ ok: true, ignorado: true });
     }
 
@@ -159,17 +139,7 @@ export default async function handler(req, res) {
     const messageId = msg.message_id;
     const texto = msg.text || msg.caption || '';
 
-    console.log('[TG] Mensaje recibido:', {
-      chatId,
-      messageId,
-      hasLocation: Boolean(msg.location),
-      hasPhoto: Array.isArray(msg.photo) && msg.photo.length > 0,
-      textoPreview: texto.slice(0, 60),
-    });
-
-    // Comando de bienvenida / instrucciones
     if (/^\/start\b|^\/ayuda\b/i.test(texto.trim())) {
-      console.log('[TG] Ejecutando /start o /ayuda');
       await enviarMensajeTelegram(
         chatId,
         [
@@ -188,10 +158,8 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true });
     }
 
-    // Requerimos coordenadas GPS de Telegram para ubicar la pre-alerta en el mapa
     const loc = msg.location;
     if (!loc || typeof loc.latitude !== 'number' || typeof loc.longitude !== 'number') {
-      console.log('[TG] Falta ubicación GPS, enviando aviso');
       await enviarMensajeTelegram(
         chatId,
         [
@@ -232,15 +200,6 @@ export default async function handler(req, res) {
       prioridad_sugerida: parsed.atrapados ? 'rojo' : 'amarillo',
     };
 
-    console.log('[SB] Insertando en pre_alertas:', {
-      chatId,
-      messageId,
-      canton: fila.canton,
-      sector: fila.sector,
-      lat: fila.lat,
-      lon: fila.lon,
-    });
-
     const { data, error } = await supabase
       .from('pre_alertas')
       .insert(fila)
@@ -248,20 +207,12 @@ export default async function handler(req, res) {
       .single();
 
     if (error) {
-      console.error('[SB] Error insertando en pre_alertas:', {
-        code: error.code,
-        message: error.message,
-        details: error.details,
-        hint: error.hint,
-      });
-      // Código 23505 = mensaje ya procesado previamente (idempotencia)
+      console.error('Error insertando en pre_alertas:', error.code || error.message);
       if (error.code === '23505') {
         return res.status(200).json({ ok: true, duplicado: true });
       }
       throw error;
     }
-
-    console.log('[SB] Insertado correctamente:', data);
 
     await enviarMensajeTelegram(
       chatId,
@@ -276,11 +227,7 @@ export default async function handler(req, res) {
 
     return res.status(200).json({ ok: true, codigo: data.codigo });
   } catch (err) {
-    console.error('Error en webhook Telegram:', {
-      message: err?.message || String(err),
-      code: err?.code || null,
-      details: err?.details || null,
-    });
+    console.error('Error en webhook Telegram:', err?.code || err?.message || 'unknown');
     return res.status(500).json({ ok: false, error: 'Error interno procesando pre-alerta' });
   }
 }
