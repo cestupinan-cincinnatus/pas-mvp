@@ -1,7 +1,7 @@
 // Webhook del bot de Telegram de PAS (pre-alertas ciudadanas).
 // Variables de entorno (Vercel): SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, TELEGRAM_BOT_TOKEN,
 // TELEGRAM_WEBHOOK_SECRET (obligatoria), TELEGRAM_STAFF_CHAT_ID, PAS_INFO_URL, PAS_EMERGENCY_URL.
-// La app web usa HashRouter: las URLs deben llevar "#/", p. ej. https://pas-mvp-eight.vercel.app/#/comunidad.
+// La app web usa HashRouter: las URLs deben llevar "#/", p. ej. https://TU-DOMINIO/#/comunidad.
 import { createClient } from '@supabase/supabase-js';
 import { timingSafeEqual } from 'node:crypto';
 
@@ -13,6 +13,7 @@ const TELEGRAM_STAFF_CHAT_ID = process.env.TELEGRAM_STAFF_CHAT_ID;
 const INFO_URL = process.env.PAS_INFO_URL || '';
 const EMERGENCY_URL = process.env.PAS_EMERGENCY_URL || INFO_URL;
 const COOLDOWN_SECONDS = 45;
+const MAX_PERSONAS_RAZONABLE = 200;
 
 const supabase =
   SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
@@ -48,8 +49,52 @@ const NIVELES_AGUA = {
   agua_grave: 'mayor_1m',
 };
 
-const PERSONAS = { pers_2: 2, pers_6: 6, pers_15: 15, pers_none: null };
-const RE_TEL = /^[0-9+\s-]{7,15}$/;
+const INMUEBLES = {
+  inm_casa: 'Casa',
+  inm_departamento: 'Departamento',
+  inm_edificio: 'Edificio',
+  inm_otro: 'Otro / vía pública',
+};
+
+// Validadores estrictos
+function validarNombresCompletos(texto) {
+  const limpio = limpiar(texto, 120);
+  if (!limpio) return null;
+  if (!/^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ'\-\s]+$/.test(limpio)) return null;
+  const partes = limpio.split(/\s+/).filter((p) => p.length >= 2);
+  // Requiere al menos 4 palabras (2 nombres y 2 apellidos)
+  if (partes.length < 4) return null;
+  return partes.join(' ');
+}
+
+function validarCedula(texto) {
+  const limpio = String(texto ?? '').trim();
+  if (!/^\d{10}$/.test(limpio)) return null;
+  return limpio;
+}
+
+function validarTelefono(texto) {
+  const limpio = String(texto ?? '').trim();
+  // Solo dígitos (o + inicial opcional), 7 a 15 dígitos, sin letras ni símbolos raros
+  if (!/^\+?\d{7,15}$/.test(limpio)) return null;
+  const digitos = limpio.replace(/\D/g, '');
+  if (digitos.length < 7 || digitos.length > 15) return null;
+  return limpio;
+}
+
+function validarCantidadPersonas(texto) {
+  const limpio = String(texto ?? '').trim();
+  // Rechaza letras, espacios, signos o decimales: solo dígitos enteros
+  if (!/^\d+$/.test(limpio)) return { ok: false, motivo: 'solo_numeros' };
+  const n = Number.parseInt(limpio, 10);
+  if (!Number.isSafeInteger(n) || n < 1) {
+    return { ok: false, motivo: 'minimo' };
+  }
+  if (n > MAX_PERSONAS_RAZONABLE) {
+    return { ok: false, motivo: 'excesivo' };
+  }
+  return { ok: true, valor: n };
+}
 
 async function tg(method, payload, intento = 0) {
   if (!TELEGRAM_BOT_TOKEN) return null;
@@ -89,6 +134,16 @@ function secretoValido(recibido) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+const NOTA_INICIAL_REPORTE = [
+  '📌 <b>Nota importante antes de reportar:</b>',
+  '• La información que ingreses es para registrar <b>pre-alertas</b> y será verificada posteriormente.',
+  '• Proporcionar <b>información falsa</b> puede acarrear las <b>sanciones respectivas</b>.',
+  '• Realiza este reporte desde un <b>lugar seguro</b>.',
+  '• Ingresa un <b>número de teléfono válido</b>, ya que por ese canal te llamarán para verificar los datos.',
+  '',
+  '🔎 <b>Paso 1:</b> ¿Qué tipo de afectación estás viendo?',
+].join('\n');
+
 // ---------- Teclados ----------
 const menuInicio = () => {
   const filas = [[{ text: '🚨 Reportar inundación / afectación', callback_data: 'start_report' }]];
@@ -107,15 +162,15 @@ const tecladoTipoAgua = () => ({
   ],
 });
 
-const tecladoPersonas = () => ({
+const tecladoInmueble = () => ({
   inline_keyboard: [
     [
-      { text: '1–3 personas', callback_data: 'pers_2' },
-      { text: '4–10 personas', callback_data: 'pers_6' },
+      { text: '🏠 Casa', callback_data: 'inm_casa' },
+      { text: '🏢 Departamento', callback_data: 'inm_departamento' },
     ],
     [
-      { text: 'Más de 10', callback_data: 'pers_15' },
-      { text: 'No estoy seguro', callback_data: 'pers_none' },
+      { text: '🏬 Edificio', callback_data: 'inm_edificio' },
+      { text: '🛣 Otro / vía pública', callback_data: 'inm_otro' },
     ],
   ],
 });
@@ -125,6 +180,24 @@ const tecladoAtrapados = () => ({
     [
       { text: '⚠️ Sí, hay atrapados', callback_data: 'atrap_si' },
       { text: 'No hay atrapados', callback_data: 'atrap_no' },
+    ],
+  ],
+});
+
+const tecladoMascotas = () => ({
+  inline_keyboard: [
+    [
+      { text: '🐾 Sí hay mascotas', callback_data: 'masc_si' },
+      { text: 'No hay mascotas', callback_data: 'masc_no' },
+    ],
+  ],
+});
+
+const tecladoVulnerables = () => ({
+  inline_keyboard: [
+    [
+      { text: '🩺 Sí (grupo vulnerable)', callback_data: 'vuln_si' },
+      { text: 'No', callback_data: 'vuln_no' },
     ],
   ],
 });
@@ -201,33 +274,7 @@ async function enCooldown(chatId) {
   return elapsedSec < COOLDOWN_SECONDS ? Math.ceil(COOLDOWN_SECONDS - elapsedSec) : 0;
 }
 
-// ---------- Texto y validación de ítems ----------
-function parseTextoOpcional(texto) {
-  const lineas = String(texto || '')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
-  let sector = null;
-  let referencia = null;
-  let telefono = null;
-  const libres = [];
-  for (const l of lineas) {
-    const mSec = l.match(/^sector\s*:\s*(.+)$/i);
-    const mRef = l.match(/^ref(?:erencia)?\s*:\s*(.+)$/i);
-    const mTel = l.match(/^tel(?:[eé]fono)?\s*:\s*(.+)$/i);
-    if (mSec) sector = mSec[1].trim();
-    else if (mRef) referencia = mRef[1].trim();
-    else if (mTel) telefono = mTel[1].trim();
-    else libres.push(l);
-  }
-  return {
-    sector: limpiar(sector, 100),
-    referencia: limpiar(referencia, 150),
-    telefono: telefono && RE_TEL.test(telefono) ? telefono : null,
-    relato: limpiar(libres.join(' ') || texto, 1000),
-  };
-}
-
+// ---------- Mensajes de validación por ítem ----------
 function mensajeValidacionCampo(d) {
   const pend = d?.pendiente_campo;
   if (!pend) return '¿Es correcta esta información?';
@@ -237,6 +284,30 @@ function mensajeValidacionCampo(d) {
       return [
         '🔎 <b>Confirmación de tipo de afectación</b>',
         `Seleccionaste: <b>${esc(NIVEL_TXT[pend.nivel_agua_estimado] || 'No indicado')}</b>`,
+        '',
+        '¿Es correcta esta información?',
+      ].join('\n');
+
+    case 'nombres':
+      return [
+        '🔎 <b>Confirmación de nombres y apellidos</b>',
+        `Nombres completos: <b>${esc(pend.nombres)}</b>`,
+        '',
+        '¿Es correcta esta información?',
+      ].join('\n');
+
+    case 'cedula':
+      return [
+        '🔎 <b>Confirmación de cédula</b>',
+        `Cédula: <b>${esc(pend.cedula)}</b>`,
+        '',
+        '¿Es correcta esta información?',
+      ].join('\n');
+
+    case 'telefono':
+      return [
+        '🔎 <b>Confirmación de teléfono de contacto</b>',
+        `Teléfono: <b>${esc(pend.telefono)}</b>`,
         '',
         '¿Es correcta esta información?',
       ].join('\n');
@@ -254,17 +325,24 @@ function mensajeValidacionCampo(d) {
         '🔎 <b>Confirmación de sector</b>',
         `Sector: <b>${esc(pend.sector)}</b>`,
         pend.referencia ? `Referencia: <b>${esc(pend.referencia)}</b>` : null,
-        pend.telefono ? `Teléfono: <b>${esc(pend.telefono)}</b>` : null,
         '',
         '¿Es correcta esta información?',
       ]
         .filter(Boolean)
         .join('\n');
 
+    case 'inmueble':
+      return [
+        '🔎 <b>Confirmación de tipo de lugar / inmueble</b>',
+        `Lugar: <b>${esc(INMUEBLES[pend.tipo_inmueble] || 'No indicado')}</b>`,
+        '',
+        '¿Es correcta esta información?',
+      ].join('\n');
+
     case 'personas':
       return [
         '🔎 <b>Confirmación de personas afectadas</b>',
-        `Cantidad estimada: <b>${pend.personas_estimadas ?? 'No estoy seguro'}</b>`,
+        `Cantidad ingresada: <b>${pend.personas_estimadas}</b>`,
         '',
         '¿Es correcta esta información?',
       ].join('\n');
@@ -273,6 +351,24 @@ function mensajeValidacionCampo(d) {
       return [
         '🔎 <b>Confirmación de personas atrapadas / riesgo</b>',
         `Estado: <b>${pend.personas_atrapadas ? 'Sí, hay atrapados 🔴' : 'No hay atrapados'}</b>`,
+        '',
+        '¿Es correcta esta información?',
+      ].join('\n');
+
+    case 'mascotas':
+      return [
+        '🔎 <b>Confirmación de mascotas</b>',
+        `Mascotas: <b>${pend.tiene_mascotas ? 'Sí hay mascotas 🐾' : 'No hay mascotas'}</b>`,
+        '',
+        '¿Es correcta esta información?',
+      ].join('\n');
+
+    case 'vulnerables':
+      return [
+        '🔎 <b>Confirmación de grupo vulnerable</b>',
+        `Grupo vulnerable (3ra edad, embarazadas, niños o discapacidad): <b>${
+          pend.tiene_vulnerables ? 'Sí' : 'No'
+        }</b>`,
         '',
         '¿Es correcta esta información?',
       ].join('\n');
@@ -306,11 +402,17 @@ function resumenBorrador(d) {
   return [
     '📋 <b>Revisa tu pre-alerta antes de enviar</b>',
     '',
+    `• <b>Nombres y apellidos:</b> ${esc(d.nombres || 'No indicado')}`,
+    `• <b>Cédula:</b> ${esc(d.cedula || 'No indicado')}`,
+    `• <b>Teléfono:</b> ${esc(d.telefono || 'No indicado')}`,
     `• <b>Tipo / Nivel:</b> ${esc(NIVEL_TXT[d.nivel_agua_estimado] || 'No indicado')}`,
-    `• <b>Sector:</b> ${esc(d.sector || 'No indicado')}${d.referencia ? ` (${esc(d.referencia)})` : ''}`,
     `• <b>GPS:</b> ${gps}`,
-    `• <b>Personas:</b> ${d.personas_estimadas ?? 'No especificado'}`,
+    `• <b>Sector:</b> ${esc(d.sector || 'No indicado')}${d.referencia ? ` (${esc(d.referencia)})` : ''}`,
+    `• <b>Lugar:</b> ${esc(INMUEBLES[d.tipo_inmueble] || d.tipo_inmueble || 'No indicado')}`,
+    `• <b>Personas afectadas:</b> ${d.personas_estimadas ?? 'No indicado'}`,
     `• <b>Atrapados:</b> ${d.personas_atrapadas ? 'Sí 🔴' : 'No'}`,
+    `• <b>Mascotas:</b> ${d.tiene_mascotas ? 'Sí' : 'No'}`,
+    `• <b>Grupo vulnerable:</b> ${d.tiene_vulnerables ? 'Sí' : 'No'}`,
     `• <b>Relato:</b> ${d.relato ? esc(d.relato) : 'No indicado'}`,
     `• <b>Foto:</b> ${d.photo_file_id ? 'Adjunta 📷' : 'Sin foto (menor prioridad / mayor validación)'}`,
   ].join('\n');
@@ -322,10 +424,38 @@ async function reenviarPaso(chatId, draft, avisoPrevio = null) {
 
   switch (draft.paso) {
     case 'esperando_tipo':
-      return sendMsg(chatId, `${prefijo}🔎 <b>Paso 1:</b> Elige el tipo de afectación con los botones:`, {
+      return sendMsg(chatId, `${prefijo}🔎 Elige el tipo de afectación con los botones:`, {
         reply_markup: tecladoTipoAgua(),
       });
     case 'validando_tipo':
+      return sendMsg(chatId, `${prefijo}${mensajeValidacionCampo(d)}`, {
+        reply_markup: tecladoValidarCampo(),
+      });
+    case 'esperando_nombres':
+      return sendMsg(
+        chatId,
+        `${prefijo}🪪 Ingresa tus <b>2 nombres y 2 apellidos</b> completos (ej. Carlos Andrés Mendoza Vera):`,
+        { reply_markup: { remove_keyboard: true } }
+      );
+    case 'validando_nombres':
+      return sendMsg(chatId, `${prefijo}${mensajeValidacionCampo(d)}`, {
+        reply_markup: tecladoValidarCampo(),
+      });
+    case 'esperando_cedula':
+      return sendMsg(chatId, `${prefijo}🔢 Ingresa tu <b>número de cédula</b> (10 dígitos, solo números):`, {
+        reply_markup: { remove_keyboard: true },
+      });
+    case 'validando_cedula':
+      return sendMsg(chatId, `${prefijo}${mensajeValidacionCampo(d)}`, {
+        reply_markup: tecladoValidarCampo(),
+      });
+    case 'esperando_telefono':
+      return sendMsg(
+        chatId,
+        `${prefijo}📞 Ingresa un <b>número de teléfono de contacto válido</b> (por aquí te llamarán para verificar los datos):`,
+        { reply_markup: { remove_keyboard: true } }
+      );
+    case 'validando_telefono':
       return sendMsg(chatId, `${prefijo}${mensajeValidacionCampo(d)}`, {
         reply_markup: tecladoValidarCampo(),
       });
@@ -333,7 +463,7 @@ async function reenviarPaso(chatId, draft, avisoPrevio = null) {
     case 'editando_ubicacion':
       return sendMsg(
         chatId,
-        `${prefijo}📍 <b>Paso 2:</b> Envía tu <b>ubicación GPS</b> usando el botón o el clip (📎 → Ubicación).`,
+        `${prefijo}📍 Envía tu <b>ubicación GPS</b> desde un lugar seguro usando el botón o el clip (📎 → Ubicación).`,
         { reply_markup: tecladoUbicacion() }
       );
     case 'validando_ubicacion':
@@ -343,50 +473,70 @@ async function reenviarPaso(chatId, draft, avisoPrevio = null) {
     case 'esperando_sector':
       return sendMsg(
         chatId,
-        `${prefijo}🏘 <b>Paso 3:</b> Escribe el <b>sector</b> o referencia (ej. Pascuales, Mucho Lote 2):`,
+        `${prefijo}🏘 Escribe el <b>sector</b> y referencia (ej. Pascuales, Mucho Lote 2):`,
         { reply_markup: { remove_keyboard: true } }
       );
     case 'validando_sector':
       return sendMsg(chatId, `${prefijo}${mensajeValidacionCampo(d)}`, {
         reply_markup: tecladoValidarCampo(),
       });
+    case 'esperando_inmueble':
+      return sendMsg(chatId, `${prefijo}🏠 Selecciona el <b>tipo de lugar</b> donde ocurre la afectación:`, {
+        reply_markup: tecladoInmueble(),
+      });
+    case 'validando_inmueble':
+      return sendMsg(chatId, `${prefijo}${mensajeValidacionCampo(d)}`, {
+        reply_markup: tecladoValidarCampo(),
+      });
     case 'esperando_personas':
       return sendMsg(
         chatId,
-        `${prefijo}👥 <b>Paso 4:</b> Selecciona cuántas personas están afectadas usando los botones:`,
-        { reply_markup: tecladoPersonas() }
+        `${prefijo}👥 Escribe manualmente el <b>número de personas afectadas</b> en ese lugar (solo números, ej. 4):`,
+        { reply_markup: { remove_keyboard: true } }
       );
     case 'validando_personas':
       return sendMsg(chatId, `${prefijo}${mensajeValidacionCampo(d)}`, {
         reply_markup: tecladoValidarCampo(),
       });
     case 'esperando_atrapados':
+      return sendMsg(chatId, `${prefijo}⚠️ Indica con los botones si hay <b>personas atrapadas</b> o en riesgo inmediato:`, {
+        reply_markup: tecladoAtrapados(),
+      });
+    case 'validando_atrapados':
+      return sendMsg(chatId, `${prefijo}${mensajeValidacionCampo(d)}`, {
+        reply_markup: tecladoValidarCampo(),
+      });
+    case 'esperando_mascotas':
+      return sendMsg(chatId, `${prefijo}🐾 Indica si <b>hay mascotas</b> en el lugar (solo sí o no):`, {
+        reply_markup: tecladoMascotas(),
+      });
+    case 'validando_mascotas':
+      return sendMsg(chatId, `${prefijo}${mensajeValidacionCampo(d)}`, {
+        reply_markup: tecladoValidarCampo(),
+      });
+    case 'esperando_vulnerables':
       return sendMsg(
         chatId,
-        `${prefijo}⚠️ <b>Paso 5:</b> Indica con los botones si hay personas atrapadas o en peligro inmediato:`,
-        { reply_markup: tecladoAtrapados() }
+        `${prefijo}🩺 Indica si hay personas de <b>grupo vulnerable</b> (3ra edad, embarazadas, niños o discapacidad):`,
+        { reply_markup: tecladoVulnerables() }
       );
-    case 'validando_atrapados':
+    case 'validando_vulnerables':
       return sendMsg(chatId, `${prefijo}${mensajeValidacionCampo(d)}`, {
         reply_markup: tecladoValidarCampo(),
       });
     case 'esperando_relato':
     case 'editando_relato':
-      return sendMsg(
-        chatId,
-        `${prefijo}📝 <b>Paso 6:</b> Escribe un relato breve en texto de lo que está ocurriendo:`,
-        { reply_markup: { remove_keyboard: true } }
-      );
+      return sendMsg(chatId, `${prefijo}📝 Escribe un <b>relato breve</b> en texto de lo que está ocurriendo:`, {
+        reply_markup: { remove_keyboard: true },
+      });
     case 'validando_relato':
       return sendMsg(chatId, `${prefijo}${mensajeValidacionCampo(d)}`, {
         reply_markup: tecladoValidarCampo(),
       });
     case 'esperando_foto':
-      return sendMsg(
-        chatId,
-        `${prefijo}📷 <b>Paso 7 (opcional):</b> Agrega una foto como evidencia o pulsa <b>Omitir foto</b>.`,
-        { reply_markup: tecladoFoto() }
-      );
+      return sendMsg(chatId, `${prefijo}📷 Agrega una <b>foto como evidencia</b> o pulsa <b>Omitir foto</b>.`, {
+        reply_markup: tecladoFoto(),
+      });
     case 'validando_foto':
       return sendMsg(chatId, `${prefijo}${mensajeValidacionCampo(d)}`, {
         reply_markup: tecladoValidarCampo('❌ No, cambiar foto'),
@@ -402,15 +552,13 @@ async function reenviarPaso(chatId, draft, avisoPrevio = null) {
         reply_markup: tecladoConfirmar(),
       });
     default:
-      return sendMsg(
-        chatId,
-        `${prefijo}🛡 <b>Sistema PAS · Pre-alertas Ciudadanas</b>\nElige una opción:`,
-        { reply_markup: menuInicio() }
-      );
+      return sendMsg(chatId, `${prefijo}🛡 <b>Sistema PAS · Pre-alertas Ciudadanas</b>\nElige una opción:`, {
+        reply_markup: menuInicio(),
+      });
   }
 }
 
-// ---------- Sala situacional ----------
+// ---------- Canal de alertas ciudadanas / Sala situacional ----------
 async function notificarSalaSituacional(alerta, d, chatId) {
   if (!TELEGRAM_STAFF_CHAT_ID) {
     console.error('Falta TELEGRAM_STAFF_CHAT_ID: no se avisó al staff');
@@ -418,10 +566,15 @@ async function notificarSalaSituacional(alerta, d, chatId) {
   }
   const code = esc(alerta.codigo || `PRE-${alerta.id}`);
   const lines = [
-    `🚨 <b>Pre-alerta ${code}</b> · Prioridad: <b>${esc(String(alerta.prioridad_sugerida || 'amarillo').toUpperCase())}</b>`,
+    `🚨 <b>Canal de alertas ciudadanas · ${code}</b>`,
+    `• <b>Prioridad:</b> <b>${esc(String(alerta.prioridad_sugerida || 'amarillo').toUpperCase())}</b>`,
+    `• <b>Nombres:</b> ${esc(d.nombres || 'No indicado')}`,
+    `• <b>Cédula:</b> ${esc(d.cedula || 'No indicado')} · <b>Teléfono:</b> ${esc(d.telefono || 'No indicado')}`,
+    `• <b>Usuario Telegram:</b> ${esc(d.telegram_usuario || 'Sin @usuario')} · <b>ID:</b> <code>${chatId}</code>`,
+    `• <b>Nivel agua:</b> ${esc(NIVEL_TXT[d.nivel_agua_estimado] || 'N/D')} · <b>Lugar:</b> ${esc(INMUEBLES[d.tipo_inmueble] || d.tipo_inmueble || 'N/D')}`,
     `• <b>Sector:</b> ${esc(d.canton || 'Guayaquil')} / ${esc(d.sector || 'Sin sector')}${d.referencia ? ` (${esc(d.referencia)})` : ''}`,
-    `• <b>Nivel agua:</b> ${esc(NIVEL_TXT[d.nivel_agua_estimado] || 'N/D')} · <b>Personas:</b> ${d.personas_estimadas ?? 'N/D'} · <b>Atrapados:</b> ${d.personas_atrapadas ? 'SÍ' : 'No'}`,
-    `• <b>Vecino:</b> ${esc(d.contacto || 'N/D')} (${esc(d.telefono || 'Sin tel')}) · ${esc(d.telegram_usuario || chatId)}`,
+    `• <b>Personas afectadas:</b> ${d.personas_estimadas ?? 'N/D'} · <b>Atrapados:</b> ${d.personas_atrapadas ? 'SÍ' : 'No'}`,
+    `• <b>Mascotas:</b> ${d.tiene_mascotas ? 'Sí' : 'No'} · <b>Grupo vulnerable:</b> ${d.tiene_vulnerables ? 'Sí' : 'No'}`,
     `• <b>Relato:</b> ${d.relato ? esc(d.relato) : 'Sin relato'}`,
     `• <b>Evidencia foto:</b> ${d.photo_file_id ? 'Sí' : 'No (menor prioridad / mayor validación)'}`,
     `• <b>Mapa:</b> https://maps.google.com/?q=${d.lat},${d.lon}`,
@@ -438,7 +591,7 @@ async function notificarSalaSituacional(alerta, d, chatId) {
 }
 
 // ---------- Confirmar alerta final ----------
-async function confirmarAlerta(cq, chatId, contacto, telegram_usuario) {
+async function confirmarAlerta(cq, chatId, telegram_usuario) {
   const { data: reclamado, error: eClaim } = await supabase
     .from('telegram_borradores')
     .delete()
@@ -473,20 +626,25 @@ async function confirmarAlerta(cq, chatId, contacto, telegram_usuario) {
     telegram_chat_id: chatId,
     telegram_message_id: cq.message?.message_id || null,
     telegram_usuario: d.telegram_usuario || telegram_usuario,
+    nombres: d.nombres || null,
+    cedula: d.cedula || null,
+    contacto: d.nombres || null,
+    telefono: d.telefono || null,
     canton: d.canton || 'Guayaquil',
     sector: d.sector || 'Sector reportado por Telegram',
     referencia: d.referencia || null,
     lat: d.lat,
     lon: d.lon,
-    contacto: d.contacto || contacto,
-    telefono: d.telefono || null,
-    relato: d.relato || null,
-    photo_file_id: d.photo_file_id || null,
+    tipo_inmueble: d.tipo_inmueble || null,
     personas_estimadas: d.personas_estimadas ?? null,
     nivel_agua_estimado: d.nivel_agua_estimado || 'patio_calle',
     estado_vivienda_estimado: d.estado_vivienda_estimado || 'sin_dano',
     personas_atrapadas: atrapados,
-    vulnerables_estimados: d.vulnerables_estimados || [],
+    tiene_mascotas: d.tiene_mascotas === true,
+    tiene_vulnerables: d.tiene_vulnerables === true,
+    vulnerables_estimados: d.tiene_vulnerables ? ['vulnerable'] : [],
+    relato: d.relato || null,
+    photo_file_id: d.photo_file_id || null,
     prioridad_sugerida: prioridad,
   };
 
@@ -513,7 +671,7 @@ async function confirmarAlerta(cq, chatId, contacto, telegram_usuario) {
       [
         `✅ <b>Pre-alerta registrada (${esc(insertada.codigo || `PRE-${insertada.id}`)})</b>`,
         `📍 ${d.lat.toFixed(5)}, ${d.lon.toFixed(5)} · Sector: ${esc(fila.sector)}`,
-        'Enviada para validación del equipo de monitoreo.',
+        'Queda pendiente de verificación por el equipo de monitoreo.',
         '',
         '🚨 <i>Si hay peligro inmediato para la vida, llama al 911.</i>',
       ].join('\n'),
@@ -522,7 +680,7 @@ async function confirmarAlerta(cq, chatId, contacto, telegram_usuario) {
   ]);
 }
 
-// ---------- Aplicar confirmación Sí de cualquier ítem ----------
+// ---------- Confirmar ítem (Sí) ----------
 async function aplicarCampoSi(chatId, draft) {
   const pend = draft.datos?.pendiente_campo;
   if (!pend) {
@@ -530,107 +688,187 @@ async function aplicarCampoSi(chatId, draft) {
     return;
   }
 
-  if (draft.paso === 'validando_tipo' && pend.tipo === 'tipo_agua') {
-    await saveDraft(chatId, 'esperando_ubicacion', {
-      nivel_agua_estimado: pend.nivel_agua_estimado,
-      pendiente_campo: null,
-    });
-    await sendMsg(
-      chatId,
-      '📍 <b>Paso 2:</b> Envía tu <b>ubicación GPS</b> con el botón o el clip (📎 → Ubicación).',
-      { reply_markup: tecladoUbicacion() }
-    );
-    return;
-  }
+  switch (pend.tipo) {
+    case 'tipo_agua': {
+      if (draft.paso !== 'validando_tipo') break;
+      await saveDraft(chatId, 'esperando_nombres', {
+        nivel_agua_estimado: pend.nivel_agua_estimado,
+        pendiente_campo: null,
+      });
+      await sendMsg(chatId, '🪪 Ingresa tus <b>2 nombres y 2 apellidos</b> completos:', {
+        reply_markup: { remove_keyboard: true },
+      });
+      return;
+    }
 
-  if (draft.paso === 'validando_ubicacion' && pend.tipo === 'ubicacion') {
-    const siguiente = pend.editando ? 'confirmando' : 'esperando_sector';
-    const updated = await saveDraft(chatId, siguiente, {
-      lat: pend.lat,
-      lon: pend.lon,
-      pendiente_campo: null,
-    });
-    if (siguiente === 'confirmando') {
-      await sendMsg(chatId, resumenBorrador(updated.datos), { reply_markup: tecladoConfirmar() });
-    } else {
+    case 'nombres': {
+      if (draft.paso !== 'validando_nombres') break;
+      await saveDraft(chatId, 'esperando_cedula', {
+        nombres: pend.nombres,
+        contacto: pend.nombres,
+        pendiente_campo: null,
+      });
+      await sendMsg(chatId, '🔢 Ingresa tu <b>número de cédula</b> (10 dígitos, solo números):', {
+        reply_markup: { remove_keyboard: true },
+      });
+      return;
+    }
+
+    case 'cedula': {
+      if (draft.paso !== 'validando_cedula') break;
+      await saveDraft(chatId, 'esperando_telefono', {
+        cedula: pend.cedula,
+        pendiente_campo: null,
+      });
       await sendMsg(
         chatId,
-        '🏘 <b>Paso 3:</b> Escribe el <b>sector</b> o referencia (ej. Pascuales, Mucho Lote 2):',
+        '📞 Ingresa un <b>número de teléfono de contacto válido</b> (por aquí te llamarán para verificar los datos):',
         { reply_markup: { remove_keyboard: true } }
       );
+      return;
     }
-    return;
-  }
 
-  if (draft.paso === 'validando_sector' && pend.tipo === 'sector') {
-    await saveDraft(chatId, 'esperando_personas', {
-      sector: pend.sector,
-      referencia: pend.referencia || null,
-      telefono: pend.telefono || null,
-      pendiente_campo: null,
-    });
-    await sendMsg(chatId, '👥 <b>Paso 4:</b> ¿Cuántas personas están afectadas aproximadamente?', {
-      reply_markup: tecladoPersonas(),
-    });
-    return;
-  }
-
-  if (draft.paso === 'validando_personas' && pend.tipo === 'personas') {
-    await saveDraft(chatId, 'esperando_atrapados', {
-      personas_estimadas: pend.personas_estimadas,
-      pendiente_campo: null,
-    });
-    await sendMsg(chatId, '⚠️ <b>Paso 5:</b> ¿Hay personas atrapadas o en peligro inmediato?', {
-      reply_markup: tecladoAtrapados(),
-    });
-    return;
-  }
-
-  if (draft.paso === 'validando_atrapados' && pend.tipo === 'atrapados') {
-    await saveDraft(chatId, 'esperando_relato', {
-      personas_atrapadas: pend.personas_atrapadas,
-      pendiente_campo: null,
-    });
-    await sendMsg(chatId, '📝 <b>Paso 6:</b> Escribe un relato breve en texto de lo que ocurre:', {
-      reply_markup: { remove_keyboard: true },
-    });
-    return;
-  }
-
-  if (draft.paso === 'validando_relato' && pend.tipo === 'relato') {
-    const siguiente = pend.editando ? 'confirmando' : 'esperando_foto';
-    const updated = await saveDraft(chatId, siguiente, {
-      relato: pend.relato,
-      sector: pend.sector || draft.datos?.sector || null,
-      referencia: pend.referencia || draft.datos?.referencia || null,
-      telefono: pend.telefono || draft.datos?.telefono || null,
-      pendiente_campo: null,
-    });
-    if (siguiente === 'confirmando') {
-      await sendMsg(chatId, resumenBorrador(updated.datos), { reply_markup: tecladoConfirmar() });
-    } else {
+    case 'telefono': {
+      if (draft.paso !== 'validando_telefono') break;
+      await saveDraft(chatId, 'esperando_ubicacion', {
+        telefono: pend.telefono,
+        pendiente_campo: null,
+      });
       await sendMsg(
         chatId,
-        '📷 <b>Paso 7 (opcional):</b> Agrega una foto como evidencia o pulsa <b>Omitir foto</b>.',
-        { reply_markup: tecladoFoto() }
+        '📍 Envía tu <b>ubicación GPS</b> desde un lugar seguro usando el botón o el clip (📎 → Ubicación).',
+        { reply_markup: tecladoUbicacion() }
       );
+      return;
     }
-    return;
-  }
 
-  if (draft.paso === 'validando_foto' && pend.tipo === 'foto') {
-    const updated = await saveDraft(chatId, 'confirmando', {
-      photo_file_id: pend.photo_file_id,
-      pendiente_campo: null,
-    });
-    await sendMsg(chatId, resumenBorrador(updated.datos), { reply_markup: tecladoConfirmar() });
-    return;
+    case 'ubicacion': {
+      if (draft.paso !== 'validando_ubicacion') break;
+      const siguiente = pend.editando ? 'confirmando' : 'esperando_sector';
+      const updated = await saveDraft(chatId, siguiente, {
+        lat: pend.lat,
+        lon: pend.lon,
+        pendiente_campo: null,
+      });
+      if (siguiente === 'confirmando') {
+        await sendMsg(chatId, resumenBorrador(updated.datos), { reply_markup: tecladoConfirmar() });
+      } else {
+        await sendMsg(chatId, '🏘 Escribe el <b>sector</b> y referencia (ej. Pascuales, Mucho Lote 2):', {
+          reply_markup: { remove_keyboard: true },
+        });
+      }
+      return;
+    }
+
+    case 'sector': {
+      if (draft.paso !== 'validando_sector') break;
+      await saveDraft(chatId, 'esperando_inmueble', {
+        sector: pend.sector,
+        referencia: pend.referencia || null,
+        pendiente_campo: null,
+      });
+      await sendMsg(chatId, '🏠 Selecciona el <b>tipo de lugar</b> donde ocurre la afectación:', {
+        reply_markup: tecladoInmueble(),
+      });
+      return;
+    }
+
+    case 'inmueble': {
+      if (draft.paso !== 'validando_inmueble') break;
+      await saveDraft(chatId, 'esperando_personas', {
+        tipo_inmueble: pend.tipo_inmueble,
+        pendiente_campo: null,
+      });
+      await sendMsg(
+        chatId,
+        '👥 Escribe manualmente el <b>número de personas afectadas</b> en ese lugar (solo números, ej. 4):',
+        { reply_markup: { remove_keyboard: true } }
+      );
+      return;
+    }
+
+    case 'personas': {
+      if (draft.paso !== 'validando_personas') break;
+      await saveDraft(chatId, 'esperando_atrapados', {
+        personas_estimadas: pend.personas_estimadas,
+        pendiente_campo: null,
+      });
+      await sendMsg(chatId, '⚠️ Indica con los botones si hay <b>personas atrapadas</b> o en riesgo inmediato:', {
+        reply_markup: tecladoAtrapados(),
+      });
+      return;
+    }
+
+    case 'atrapados': {
+      if (draft.paso !== 'validando_atrapados') break;
+      await saveDraft(chatId, 'esperando_mascotas', {
+        personas_atrapadas: pend.personas_atrapadas,
+        pendiente_campo: null,
+      });
+      await sendMsg(chatId, '🐾 Indica si <b>hay mascotas</b> en el lugar (solo sí o no):', {
+        reply_markup: tecladoMascotas(),
+      });
+      return;
+    }
+
+    case 'mascotas': {
+      if (draft.paso !== 'validando_mascotas') break;
+      await saveDraft(chatId, 'esperando_vulnerables', {
+        tiene_mascotas: pend.tiene_mascotas,
+        pendiente_campo: null,
+      });
+      await sendMsg(
+        chatId,
+        '🩺 Indica si hay personas de <b>grupo vulnerable</b> (3ra edad, embarazadas, niños o discapacidad):',
+        { reply_markup: tecladoVulnerables() }
+      );
+      return;
+    }
+
+    case 'vulnerables': {
+      if (draft.paso !== 'validando_vulnerables') break;
+      await saveDraft(chatId, 'esperando_relato', {
+        tiene_vulnerables: pend.tiene_vulnerables,
+        pendiente_campo: null,
+      });
+      await sendMsg(chatId, '📝 Escribe un <b>relato breve</b> en texto de lo que está ocurriendo:', {
+        reply_markup: { remove_keyboard: true },
+      });
+      return;
+    }
+
+    case 'relato': {
+      if (draft.paso !== 'validando_relato') break;
+      const siguiente = pend.editando ? 'confirmando' : 'esperando_foto';
+      const updated = await saveDraft(chatId, siguiente, {
+        relato: pend.relato,
+        pendiente_campo: null,
+      });
+      if (siguiente === 'confirmando') {
+        await sendMsg(chatId, resumenBorrador(updated.datos), { reply_markup: tecladoConfirmar() });
+      } else {
+        await sendMsg(chatId, '📷 Agrega una <b>foto como evidencia</b> o pulsa <b>Omitir foto</b>.', {
+          reply_markup: tecladoFoto(),
+        });
+      }
+      return;
+    }
+
+    case 'foto': {
+      if (draft.paso !== 'validando_foto') break;
+      const updated = await saveDraft(chatId, 'confirmando', {
+        photo_file_id: pend.photo_file_id,
+        pendiente_campo: null,
+      });
+      await sendMsg(chatId, resumenBorrador(updated.datos), { reply_markup: tecladoConfirmar() });
+      return;
+    }
   }
 
   await reenviarPaso(chatId, draft, '⚠️ Estado de validación no válido para este paso.');
 }
 
-// ---------- Aplicar corrección No (pausa y pide corregir) ----------
+// ---------- Corregir ítem (No -> pausa y pide corregir) ----------
 async function aplicarCampoNo(chatId, draft) {
   const pend = draft.datos?.pendiente_campo;
   if (!pend) {
@@ -638,68 +876,95 @@ async function aplicarCampoNo(chatId, draft) {
     return;
   }
 
-  if (draft.paso === 'validando_tipo' && pend.tipo === 'tipo_agua') {
-    await saveDraft(chatId, 'esperando_tipo', { pendiente_campo: null });
-    await sendMsg(chatId, '⏸ Operación pausada para corrección. Elige nuevamente el tipo de afectación:', {
-      reply_markup: tecladoTipoAgua(),
-    });
-    return;
-  }
-
-  if (draft.paso === 'validando_ubicacion' && pend.tipo === 'ubicacion') {
-    const pasoLoc = pend.editando ? 'editando_ubicacion' : 'esperando_ubicacion';
-    await saveDraft(chatId, pasoLoc, { pendiente_campo: null });
-    await sendMsg(chatId, '⏸ Operación pausada para corrección. Envía nuevamente tu <b>ubicación GPS</b>:', {
-      reply_markup: tecladoUbicacion(),
-    });
-    return;
-  }
-
-  if (draft.paso === 'validando_sector' && pend.tipo === 'sector') {
-    await saveDraft(chatId, 'esperando_sector', { pendiente_campo: null });
-    await sendMsg(chatId, '⏸ Operación pausada para corrección. Escribe nuevamente el <b>sector</b>:', {
-      reply_markup: { remove_keyboard: true },
-    });
-    return;
-  }
-
-  if (draft.paso === 'validando_personas' && pend.tipo === 'personas') {
-    await saveDraft(chatId, 'esperando_personas', { pendiente_campo: null });
-    await sendMsg(
-      chatId,
-      '⏸ Operación pausada para corrección. Selecciona nuevamente cuántas personas están afectadas:',
-      { reply_markup: tecladoPersonas() }
-    );
-    return;
-  }
-
-  if (draft.paso === 'validando_atrapados' && pend.tipo === 'atrapados') {
-    await saveDraft(chatId, 'esperando_atrapados', { pendiente_campo: null });
-    await sendMsg(
-      chatId,
-      '⏸ Operación pausada para corrección. Indica nuevamente si hay personas atrapadas:',
-      { reply_markup: tecladoAtrapados() }
-    );
-    return;
-  }
-
-  if (draft.paso === 'validando_relato' && pend.tipo === 'relato') {
-    const pasoRel = pend.editando ? 'editando_relato' : 'esperando_relato';
-    await saveDraft(chatId, pasoRel, { pendiente_campo: null });
-    await sendMsg(chatId, '⏸ Operación pausada para corrección. Escribe nuevamente el <b>relato</b>:', {
-      reply_markup: { remove_keyboard: true },
-    });
-    return;
-  }
-
-  if (draft.paso === 'validando_foto' && pend.tipo === 'foto') {
-    await saveDraft(chatId, 'esperando_foto', { pendiente_campo: null });
-    await sendMsg(
-      chatId,
-      '⏸ Operación pausada para corrección. Agrega una foto como evidencia o pulsa <b>Omitir foto</b>:',
-      { reply_markup: tecladoFoto() }
-    );
-    return;
+  switch (pend.tipo) {
+    case 'tipo_agua':
+      await saveDraft(chatId, 'esperando_tipo', { pendiente_campo: null });
+      await sendMsg(chatId, '⏸ Operación pausada para corrección. Elige nuevamente el tipo de afectación:', {
+        reply_markup: tecladoTipoAgua(),
+      });
+      return;
+    case 'nombres':
+      await saveDraft(chatId, 'esperando_nombres', { pendiente_campo: null });
+      await sendMsg(chatId, '⏸ Operación pausada para corrección. Escribe nuevamente tus <b>2 nombres y 2 apellidos</b>:', {
+        reply_markup: { remove_keyboard: true },
+      });
+      return;
+    case 'cedula':
+      await saveDraft(chatId, 'esperando_cedula', { pendiente_campo: null });
+      await sendMsg(chatId, '⏸ Operación pausada para corrección. Escribe nuevamente tu <b>cédula</b> (10 dígitos):', {
+        reply_markup: { remove_keyboard: true },
+      });
+      return;
+    case 'telefono':
+      await saveDraft(chatId, 'esperando_telefono', { pendiente_campo: null });
+      await sendMsg(chatId, '⏸ Operación pausada para corrección. Escribe nuevamente un <b>teléfono válido</b>:', {
+        reply_markup: { remove_keyboard: true },
+      });
+      return;
+    case 'ubicacion':
+      await saveDraft(chatId, pend.editando ? 'editando_ubicacion' : 'esperando_ubicacion', {
+        pendiente_campo: null,
+      });
+      await sendMsg(chatId, '⏸ Operación pausada para corrección. Envía nuevamente tu <b>ubicación GPS</b>:', {
+        reply_markup: tecladoUbicacion(),
+      });
+      return;
+    case 'sector':
+      await saveDraft(chatId, 'esperando_sector', { pendiente_campo: null });
+      await sendMsg(chatId, '⏸ Operación pausada para corrección. Escribe nuevamente el <b>sector</b> y referencia:', {
+        reply_markup: { remove_keyboard: true },
+      });
+      return;
+    case 'inmueble':
+      await saveDraft(chatId, 'esperando_inmueble', { pendiente_campo: null });
+      await sendMsg(chatId, '⏸ Operación pausada para corrección. Selecciona nuevamente el <b>tipo de lugar</b>:', {
+        reply_markup: tecladoInmueble(),
+      });
+      return;
+    case 'personas':
+      await saveDraft(chatId, 'esperando_personas', { pendiente_campo: null });
+      await sendMsg(
+        chatId,
+        '⏸ Operación pausada para corrección. Escribe nuevamente el <b>número de personas afectadas</b> (solo números):',
+        { reply_markup: { remove_keyboard: true } }
+      );
+      return;
+    case 'atrapados':
+      await saveDraft(chatId, 'esperando_atrapados', { pendiente_campo: null });
+      await sendMsg(chatId, '⏸ Operación pausada para corrección. Indica nuevamente si hay <b>personas atrapadas</b>:', {
+        reply_markup: tecladoAtrapados(),
+      });
+      return;
+    case 'mascotas':
+      await saveDraft(chatId, 'esperando_mascotas', { pendiente_campo: null });
+      await sendMsg(chatId, '⏸ Operación pausada para corrección. Indica nuevamente si <b>hay mascotas</b>:', {
+        reply_markup: tecladoMascotas(),
+      });
+      return;
+    case 'vulnerables':
+      await saveDraft(chatId, 'esperando_vulnerables', { pendiente_campo: null });
+      await sendMsg(
+        chatId,
+        '⏸ Operación pausada para corrección. Indica nuevamente si hay <b>grupo vulnerable</b>:',
+        { reply_markup: tecladoVulnerables() }
+      );
+      return;
+    case 'relato':
+      await saveDraft(chatId, pend.editando ? 'editando_relato' : 'esperando_relato', {
+        pendiente_campo: null,
+      });
+      await sendMsg(chatId, '⏸ Operación pausada para corrección. Escribe nuevamente el <b>relato</b>:', {
+        reply_markup: { remove_keyboard: true },
+      });
+      return;
+    case 'foto':
+      await saveDraft(chatId, 'esperando_foto', { pendiente_campo: null });
+      await sendMsg(
+        chatId,
+        '⏸ Operación pausada para corrección. Agrega una foto como evidencia o pulsa <b>Omitir foto</b>:',
+        { reply_markup: tecladoFoto() }
+      );
+      return;
   }
 
   await reenviarPaso(chatId, draft, '⚠️ No se pudo pausar este paso.');
@@ -709,7 +974,6 @@ async function aplicarCampoNo(chatId, draft) {
 async function manejarCallback(cq, draft) {
   const chatId = cq.message.chat.id;
   const action = String(cq.data || '').slice(0, 40);
-  const contacto = limpiar([cq.from?.first_name, cq.from?.last_name].filter(Boolean).join(' '), 80);
   const telegram_usuario = cq.from?.username ? `@${cq.from.username}` : null;
 
   if (action === 'start_report') {
@@ -720,8 +984,8 @@ async function manejarCallback(cq, draft) {
       });
       return;
     }
-    await saveDraft(chatId, 'esperando_tipo', { canton: 'Guayaquil', contacto, telegram_usuario }, true);
-    await sendMsg(chatId, '🔎 <b>Paso 1:</b> ¿Qué tipo de afectación estás viendo?', {
+    await saveDraft(chatId, 'esperando_tipo', { canton: 'Guayaquil', telegram_usuario }, true);
+    await sendMsg(chatId, NOTA_INICIAL_REPORTE, {
       reply_markup: tecladoTipoAgua(),
     });
     return;
@@ -733,31 +997,21 @@ async function manejarCallback(cq, draft) {
       return;
     }
     const updated = await saveDraft(chatId, 'validando_tipo', {
-      pendiente_campo: {
-        tipo: 'tipo_agua',
-        nivel_agua_estimado: NIVELES_AGUA[action],
-      },
+      pendiente_campo: { tipo: 'tipo_agua', nivel_agua_estimado: NIVELES_AGUA[action] },
     });
-    await sendMsg(chatId, mensajeValidacionCampo(updated.datos), {
-      reply_markup: tecladoValidarCampo(),
-    });
+    await sendMsg(chatId, mensajeValidacionCampo(updated.datos), { reply_markup: tecladoValidarCampo() });
     return;
   }
 
-  if (Object.hasOwn(PERSONAS, action)) {
-    if (draft.paso !== 'esperando_personas') {
+  if (Object.hasOwn(INMUEBLES, action)) {
+    if (draft.paso !== 'esperando_inmueble') {
       await reenviarPaso(chatId, draft, '⚠️ Ese botón no corresponde al paso actual.');
       return;
     }
-    const updated = await saveDraft(chatId, 'validando_personas', {
-      pendiente_campo: {
-        tipo: 'personas',
-        personas_estimadas: PERSONAS[action],
-      },
+    const updated = await saveDraft(chatId, 'validando_inmueble', {
+      pendiente_campo: { tipo: 'inmueble', tipo_inmueble: action },
     });
-    await sendMsg(chatId, mensajeValidacionCampo(updated.datos), {
-      reply_markup: tecladoValidarCampo(),
-    });
+    await sendMsg(chatId, mensajeValidacionCampo(updated.datos), { reply_markup: tecladoValidarCampo() });
     return;
   }
 
@@ -767,14 +1021,33 @@ async function manejarCallback(cq, draft) {
       return;
     }
     const updated = await saveDraft(chatId, 'validando_atrapados', {
-      pendiente_campo: {
-        tipo: 'atrapados',
-        personas_atrapadas: action === 'atrap_si',
-      },
+      pendiente_campo: { tipo: 'atrapados', personas_atrapadas: action === 'atrap_si' },
     });
-    await sendMsg(chatId, mensajeValidacionCampo(updated.datos), {
-      reply_markup: tecladoValidarCampo(),
+    await sendMsg(chatId, mensajeValidacionCampo(updated.datos), { reply_markup: tecladoValidarCampo() });
+    return;
+  }
+
+  if (action === 'masc_si' || action === 'masc_no') {
+    if (draft.paso !== 'esperando_mascotas') {
+      await reenviarPaso(chatId, draft, '⚠️ Ese botón no corresponde al paso actual.');
+      return;
+    }
+    const updated = await saveDraft(chatId, 'validando_mascotas', {
+      pendiente_campo: { tipo: 'mascotas', tiene_mascotas: action === 'masc_si' },
     });
+    await sendMsg(chatId, mensajeValidacionCampo(updated.datos), { reply_markup: tecladoValidarCampo() });
+    return;
+  }
+
+  if (action === 'vuln_si' || action === 'vuln_no') {
+    if (draft.paso !== 'esperando_vulnerables') {
+      await reenviarPaso(chatId, draft, '⚠️ Ese botón no corresponde al paso actual.');
+      return;
+    }
+    const updated = await saveDraft(chatId, 'validando_vulnerables', {
+      pendiente_campo: { tipo: 'vulnerables', tiene_vulnerables: action === 'vuln_si' },
+    });
+    await sendMsg(chatId, mensajeValidacionCampo(updated.datos), { reply_markup: tecladoValidarCampo() });
     return;
   }
 
@@ -840,7 +1113,7 @@ async function manejarCallback(cq, draft) {
       return;
     }
     await saveDraft(chatId, 'editando_relato', {});
-    await sendMsg(chatId, '📝 Escribe el nuevo relato en texto:', {
+    await sendMsg(chatId, '📝 Escribe el nuevo <b>relato</b> en texto:', {
       reply_markup: { remove_keyboard: true },
     });
     return;
@@ -858,7 +1131,7 @@ async function manejarCallback(cq, draft) {
       await reenviarPaso(chatId, draft, '⚠️ Aún no llegas al resumen final.');
       return;
     }
-    await confirmarAlerta(cq, chatId, contacto, telegram_usuario);
+    await confirmarAlerta(cq, chatId, telegram_usuario);
     return;
   }
 
@@ -869,7 +1142,6 @@ async function manejarCallback(cq, draft) {
 async function manejarMensaje(msg, draft) {
   const chatId = msg.chat.id;
   const texto = String(msg.text || msg.caption || '').trim().slice(0, 2000);
-  const contacto = limpiar([msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(' '), 80);
   const telegram_usuario = msg.from?.username ? `@${msg.from.username}` : null;
 
   if (/^\/start\b|^\/ayuda\b/i.test(texto)) {
@@ -891,6 +1163,70 @@ async function manejarMensaje(msg, draft) {
   );
 
   switch (draft.paso) {
+    case 'esperando_nombres': {
+      if (!texto || tieneUbicacion || tieneFoto || tieneOtroArchivo) {
+        await reenviarPaso(chatId, draft, '⚠️ Escribe tus <b>2 nombres y 2 apellidos</b> en texto.');
+        return;
+      }
+      const nombresValidos = validarNombresCompletos(texto);
+      if (!nombresValidos) {
+        await reenviarPaso(
+          chatId,
+          draft,
+          '⚠️ Ingresa al menos <b>2 nombres y 2 apellidos</b> (solo letras, sin números ni símbolos).'
+        );
+        return;
+      }
+      const updated = await saveDraft(chatId, 'validando_nombres', {
+        telegram_usuario: draft.datos?.telegram_usuario || telegram_usuario,
+        pendiente_campo: { tipo: 'nombres', nombres: nombresValidos },
+      });
+      await sendMsg(chatId, mensajeValidacionCampo(updated.datos), { reply_markup: tecladoValidarCampo() });
+      return;
+    }
+
+    case 'esperando_cedula': {
+      if (!texto || tieneUbicacion || tieneFoto || tieneOtroArchivo) {
+        await reenviarPaso(chatId, draft, '⚠️ Escribe tu <b>número de cédula</b> en texto (10 dígitos).');
+        return;
+      }
+      const cedulaValida = validarCedula(texto);
+      if (!cedulaValida) {
+        await reenviarPaso(
+          chatId,
+          draft,
+          '⚠️ La cédula debe tener exactamente <b>10 dígitos numéricos</b> (sin letras ni guiones).'
+        );
+        return;
+      }
+      const updated = await saveDraft(chatId, 'validando_cedula', {
+        pendiente_campo: { tipo: 'cedula', cedula: cedulaValida },
+      });
+      await sendMsg(chatId, mensajeValidacionCampo(updated.datos), { reply_markup: tecladoValidarCampo() });
+      return;
+    }
+
+    case 'esperando_telefono': {
+      if (!texto || tieneUbicacion || tieneFoto || tieneOtroArchivo) {
+        await reenviarPaso(chatId, draft, '⚠️ Escribe un <b>número de teléfono válido</b> en texto.');
+        return;
+      }
+      const telValido = validarTelefono(texto);
+      if (!telValido) {
+        await reenviarPaso(
+          chatId,
+          draft,
+          '⚠️ Ingresa un <b>teléfono válido</b> (7 a 15 dígitos, sin letras ni símbolos raros) para poder verificarte.'
+        );
+        return;
+      }
+      const updated = await saveDraft(chatId, 'validando_telefono', {
+        pendiente_campo: { tipo: 'telefono', telefono: telValido },
+      });
+      await sendMsg(chatId, mensajeValidacionCampo(updated.datos), { reply_markup: tecladoValidarCampo() });
+      return;
+    }
+
     case 'esperando_ubicacion':
     case 'editando_ubicacion': {
       if (!tieneUbicacion) {
@@ -902,7 +1238,6 @@ async function manejarMensaje(msg, draft) {
         return;
       }
       const updated = await saveDraft(chatId, 'validando_ubicacion', {
-        contacto: draft.datos?.contacto || contacto,
         telegram_usuario: draft.datos?.telegram_usuario || telegram_usuario,
         pendiente_campo: {
           tipo: 'ubicacion',
@@ -911,9 +1246,7 @@ async function manejarMensaje(msg, draft) {
           lon: msg.location.longitude,
         },
       });
-      await sendMsg(chatId, mensajeValidacionCampo(updated.datos), {
-        reply_markup: tecladoValidarCampo(),
-      });
+      await sendMsg(chatId, mensajeValidacionCampo(updated.datos), { reply_markup: tecladoValidarCampo() });
       return;
     }
 
@@ -922,27 +1255,44 @@ async function manejarMensaje(msg, draft) {
         await reenviarPaso(
           chatId,
           draft,
-          '⚠️ En este paso escribe el <b>sector</b> en texto (no envíes ubicación, fotos ni archivos).'
+          '⚠️ En este paso escribe el <b>sector</b> y referencia en texto (no envíes ubicación, fotos ni archivos).'
         );
         return;
       }
-      const parsed = parseTextoOpcional(texto);
-      const sectorFinal = parsed.sector || limpiar(texto, 100);
+      const sectorFinal = limpiar(texto, 150);
       if (!sectorFinal) {
-        await reenviarPaso(chatId, draft, '⚠️ Escribe un nombre de sector válido.');
+        await reenviarPaso(chatId, draft, '⚠️ Escribe un sector o referencia válido.');
         return;
       }
       const updated = await saveDraft(chatId, 'validando_sector', {
-        pendiente_campo: {
-          tipo: 'sector',
-          sector: sectorFinal,
-          referencia: parsed.referencia || draft.datos?.referencia || null,
-          telefono: parsed.telefono || draft.datos?.telefono || null,
-        },
+        pendiente_campo: { tipo: 'sector', sector: sectorFinal },
       });
-      await sendMsg(chatId, mensajeValidacionCampo(updated.datos), {
-        reply_markup: tecladoValidarCampo(),
+      await sendMsg(chatId, mensajeValidacionCampo(updated.datos), { reply_markup: tecladoValidarCampo() });
+      return;
+    }
+
+    case 'esperando_personas': {
+      if (!texto || tieneUbicacion || tieneFoto || tieneOtroArchivo) {
+        await reenviarPaso(
+          chatId,
+          draft,
+          '⚠️ Escribe solo el <b>número de personas afectadas</b> (sin letras, símbolos ni archivos).'
+        );
+        return;
+      }
+      const resCant = validarCantidadPersonas(texto);
+      if (!resCant.ok) {
+        const msgError =
+          resCant.motivo === 'excesivo'
+            ? `⚠️ La cantidad <b>${esc(texto)}</b> supera el límite razonable (${MAX_PERSONAS_RAZONABLE} para un punto/inmueble). Ingresa un número realista:`
+            : '⚠️ Ingresa solo un <b>número entero positivo</b> (sin letras, espacios ni caracteres especiales, ej. 4):';
+        await reenviarPaso(chatId, draft, msgError);
+        return;
+      }
+      const updated = await saveDraft(chatId, 'validando_personas', {
+        pendiente_campo: { tipo: 'personas', personas_estimadas: resCant.valor },
       });
+      await sendMsg(chatId, mensajeValidacionCampo(updated.datos), { reply_markup: tecladoValidarCampo() });
       return;
     }
 
@@ -956,8 +1306,8 @@ async function manejarMensaje(msg, draft) {
         );
         return;
       }
-      const parsed = parseTextoOpcional(texto);
-      if (!parsed.relato) {
+      const relatoLimpio = limpiar(texto, 1000);
+      if (!relatoLimpio) {
         await reenviarPaso(chatId, draft, '⚠️ Escribe un relato corto de lo que está ocurriendo.');
         return;
       }
@@ -965,15 +1315,10 @@ async function manejarMensaje(msg, draft) {
         pendiente_campo: {
           tipo: 'relato',
           editando: draft.paso === 'editando_relato',
-          relato: parsed.relato,
-          sector: parsed.sector || draft.datos?.sector || null,
-          referencia: parsed.referencia || draft.datos?.referencia || null,
-          telefono: parsed.telefono || draft.datos?.telefono || null,
+          relato: relatoLimpio,
         },
       });
-      await sendMsg(chatId, mensajeValidacionCampo(updated.datos), {
-        reply_markup: tecladoValidarCampo(),
-      });
+      await sendMsg(chatId, mensajeValidacionCampo(updated.datos), { reply_markup: tecladoValidarCampo() });
       return;
     }
 
@@ -981,10 +1326,7 @@ async function manejarMensaje(msg, draft) {
       if (tieneFoto) {
         const best = msg.photo[msg.photo.length - 1];
         const updated = await saveDraft(chatId, 'validando_foto', {
-          pendiente_campo: {
-            tipo: 'foto',
-            photo_file_id: best.file_id,
-          },
+          pendiente_campo: { tipo: 'foto', photo_file_id: best.file_id },
         });
         await sendMsg(chatId, mensajeValidacionCampo(updated.datos), {
           reply_markup: tecladoValidarCampo('❌ No, cambiar foto'),
