@@ -10,31 +10,24 @@ export const ETIQUETA_ESTADO_PRE_ALERTA = {
   descartada: 'Descartada',
 };
 
-function leerCache() {
-  try {
-    const raw = localStorage.getItem(CLAVE_CACHE_PRE_ALERTAS);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function guardarCache(lista) {
-  try {
-    localStorage.setItem(CLAVE_CACHE_PRE_ALERTAS, JSON.stringify(lista));
-  } catch {
-    /* ignora si el almacenamiento está lleno */
-  }
+// Las pre-alertas traen datos personales (cédula, teléfono): NO se guardan en el navegador.
+try {
+  localStorage.removeItem(CLAVE_CACHE_PRE_ALERTAS); // limpia la copia de versiones anteriores
+} catch {
+  /* sin acceso a localStorage */
 }
 
 let suscriptores = new Set();
-let snapshot = leerCache();
+let snapshot = [];
 
 function emitir(nuevaLista) {
   snapshot = Array.isArray(nuevaLista) ? nuevaLista : [];
-  guardarCache(snapshot);
   suscriptores.forEach((fn) => fn(snapshot));
+}
+
+/** Llamar al cerrar sesión para no dejar datos personales en memoria. */
+export function limpiarPreAlertas() {
+  emitir([]);
 }
 
 export async function cargarPreAlertas({ incluirCerradas = false } = {}) {
@@ -42,7 +35,7 @@ export async function cargarPreAlertas({ incluirCerradas = false } = {}) {
     let query = supabase
       .from('pre_alertas')
       .select(
-        'id, id_cliente, codigo, telegram_chat_id, telegram_message_id, telegram_usuario, canton, sector, referencia, lat, lon, contacto, telefono, relato, foto_url, personas_estimadas, nivel_agua_estimado, estado_vivienda_estimado, personas_atrapadas, vulnerables_estimados, prioridad_sugerida, estado, motivo_descarte, revisado_por, revisado_en, reporte_id, creado'
+        'id, id_cliente, codigo, telegram_chat_id, telegram_message_id, telegram_usuario, canton, sector, referencia, lat, lon, contacto, telefono, relato, foto_url, personas_estimadas, nivel_agua_estimado, estado_vivienda_estimado, personas_atrapadas, vulnerables_estimados, prioridad_sugerida, estado, motivo_descarte, revisado_por, revisado_en, reporte_id, creado, nombres, cedula, tipo_inmueble, tiene_mascotas, tiene_vulnerables, photo_file_id, video_file_id'
       )
       .order('creado', { ascending: false });
 
@@ -93,6 +86,17 @@ export async function descartarPreAlerta(id, motivo) {
   return data;
 }
 
+/** Borra definitivamente una pre-alerta falsa (no se permite si ya fue confirmada). */
+export async function eliminarPreAlerta(id) {
+  const { data, error } = await supabase.from('pre_alertas').delete().eq('id', id).select('id');
+  if (error) throw error;
+  if (!data || data.length === 0) {
+    throw new Error('No se pudo eliminar (¿ya fue confirmada o no tienes permiso?).');
+  }
+  await cargarPreAlertas();
+  return true;
+}
+
 /**
  * Promueve una pre-alerta validada a reporte oficial en public.reportes
  * y vincula el reporte_id resultante en public.pre_alertas.
@@ -123,7 +127,11 @@ export async function confirmarPreAlertaComoReporte(preAlerta, datosTriaje, usua
       : preAlerta.vulnerables_estimados || [],
     prioridad: datosTriaje.prioridad ?? preAlerta.prioridad_sugerida ?? 'amarillo',
     estado: 'pendiente',
-    foto_url: datosTriaje.foto_url ?? preAlerta.foto_url ?? null,
+    // La evidencia de Telegram se queda en pre_alertas (se enlaza por reporte_id); no se copia al bucket.
+    foto_url: null,
+    relato: preAlerta.relato || null,
+    tipo_inmueble: preAlerta.tipo_inmueble || null,
+    tiene_mascotas: preAlerta.tiene_mascotas === true,
     creado_por: usuario.id,
   };
 
