@@ -38,7 +38,18 @@ export const CANTONES_RESPALDO = {
   ],
 };
 
+// Lista completa de los 25 cantones (se conserva intacta para el mapa y futuras expansiones)
 export const CANTONES_LISTA = CANTONES_RESPALDO.features.map((f) => f.properties.nombre);
+
+// Alcance operativo actual: cuando habilites otro cantón, solo agrégalo a este arreglo.
+export const CANTON_POR_DEFECTO = 'Guayaquil';
+export const CANTONES_HABILITADOS = ['Guayaquil'];
+
+// Opciones listas para alimentar cualquier <select> manteniendo visibles pero bloqueados los demás cantones
+export const CANTONES_OPCIONES = CANTONES_LISTA.map((nombre) => ({
+  nombre,
+  habilitado: CANTONES_HABILITADOS.includes(nombre),
+}));
 
 export function nombreCanton(props = {}) {
   const claves = ['nombre', 'NOMBRE', 'canton', 'CANTON', 'dpa_descan', 'DPA_DESCAN', 'name', 'NAME', 'cantón'];
