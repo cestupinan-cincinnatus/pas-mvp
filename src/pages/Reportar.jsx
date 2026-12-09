@@ -13,7 +13,8 @@ import {
   solicitarEdicion,
   urlFoto,
 } from '../lib/reportes.js';
-import { CANTONES_LISTA } from '../lib/config.js';
+import { CANTONES_OPCIONES, CANTON_POR_DEFECTO } from '../lib/cantones.js';
+import { obtenerParroquiasCanton, PARROQUIAS_GUAYAQUIL_LISTA } from '../lib/parroquiasGuayaquil.js';
 import { comprimirImagen, formatoKB } from '../lib/imagen.js';
 import { useAuth } from '../lib/auth.js';
 
@@ -29,7 +30,8 @@ const OPC_VIVIENDA = [
 ];
 
 const INICIAL = {
-  canton: '',
+  canton: CANTON_POR_DEFECTO,
+  parroquia: '',
   sector: '',
   contacto: '',
   telefono: '',
@@ -40,6 +42,19 @@ const INICIAL = {
   vulnerables: [],
   observaciones: '',
 };
+
+function extraerParroquiaYSector(sectorGuardado = '') {
+  const texto = String(sectorGuardado || '').trim();
+  if (!texto) return { parroquia: '', sector: '' };
+  const sep = texto.indexOf(' · ');
+  if (sep > 0) {
+    const posibleParroquia = texto.slice(0, sep).trim();
+    if (PARROQUIAS_GUAYAQUIL_LISTA.includes(posibleParroquia)) {
+      return { parroquia: posibleParroquia, sector: texto.slice(sep + 3).trim() };
+    }
+  }
+  return { parroquia: '', sector: texto };
+}
 
 function Opcion({ activo, onClick, titulo, sub, color = '#0284C7' }) {
   return (
@@ -67,22 +82,23 @@ export default function Reportar() {
   const reporteEdicion = loc.state?.reporte || null;
   const esEdicion = Boolean(reporteEdicion);
 
-  const [f, setF] = useState(() =>
-    reporteEdicion
-      ? {
-          canton: reporteEdicion.canton || '',
-          sector: reporteEdicion.sector || '',
-          contacto: reporteEdicion.contacto || '',
-          telefono: reporteEdicion.telefono || '',
-          personas: reporteEdicion.personas ?? 1,
-          nivelAgua: reporteEdicion.nivelAgua || 'patio_calle',
-          estadoVivienda: reporteEdicion.estadoVivienda || 'sin_dano',
-          personasAtrapadas: reporteEdicion.personasAtrapadas === true,
-          vulnerables: reporteEdicion.vulnerables || [],
-          observaciones: reporteEdicion.observaciones || '',
-        }
-      : INICIAL
-  );
+  const [f, setF] = useState(() => {
+    if (!reporteEdicion) return INICIAL;
+    const { parroquia, sector } = extraerParroquiaYSector(reporteEdicion.sector);
+    return {
+      canton: reporteEdicion.canton || CANTON_POR_DEFECTO,
+      parroquia: reporteEdicion.parroquia || parroquia,
+      sector,
+      contacto: reporteEdicion.contacto || '',
+      telefono: reporteEdicion.telefono || '',
+      personas: reporteEdicion.personas ?? 1,
+      nivelAgua: reporteEdicion.nivelAgua || 'patio_calle',
+      estadoVivienda: reporteEdicion.estadoVivienda || 'sin_dano',
+      personasAtrapadas: reporteEdicion.personasAtrapadas === true,
+      vulnerables: reporteEdicion.vulnerables || [],
+      observaciones: reporteEdicion.observaciones || '',
+    };
+  });
   const [pos, setPos] = useState(() =>
     reporteEdicion && typeof reporteEdicion.lat === 'number' && typeof reporteEdicion.lon === 'number'
       ? [reporteEdicion.lat, reporteEdicion.lon]
@@ -113,6 +129,10 @@ export default function Reportar() {
     setF((p) => ({ ...p, [k]: v }));
     setErrores((e) => ({ ...e, [k]: undefined }));
   };
+
+  const parroquiasCanton = useMemo(() => obtenerParroquiasCanton(f.canton), [f.canton]);
+  const tieneCatalogoParroquias =
+    parroquiasCanton.urbanas.length > 0 || parroquiasCanton.rurales.length > 0;
 
   const prioridad = useMemo(
     () => calcularPrioridadPAS({ ...f, tieneVulnerables: f.vulnerables.length > 0 }),
@@ -165,7 +185,8 @@ export default function Reportar() {
   const validar = () => {
     const er = {};
     if (!f.canton) er.canton = 'Selecciona el cantón.';
-    if (!f.sector.trim()) er.sector = 'Indica el sector o parroquia.';
+    if (tieneCatalogoParroquias && !f.parroquia) er.parroquia = 'Selecciona la parroquia.';
+    if (!f.sector.trim()) er.sector = 'Indica el sector, barrio o cooperativa.';
     if (!pos) er.pos = 'Obtén tu ubicación o márcala en el mapa.';
     if (!f.contacto.trim()) er.contacto = 'Escribe el nombre de contacto.';
     if (!/^[0-9+\s-]{7,15}$/.test(f.telefono.trim())) er.telefono = 'Teléfono no válido.';
@@ -187,9 +208,11 @@ export default function Reportar() {
       return;
     }
 
+    const sectorCompleto = f.parroquia ? `${f.parroquia} · ${f.sector.trim()}` : f.sector.trim();
+
     const payload = {
       canton: f.canton,
-      sector: f.sector.trim(),
+      sector: sectorCompleto,
       lat: pos[0],
       lon: pos[1],
       contacto: f.contacto.trim(),
@@ -411,21 +434,57 @@ export default function Reportar() {
               className="campo"
               value={f.canton}
               disabled={bloqueadoPorCupo}
-              onChange={(e) => set('canton', e.target.value)}
+              onChange={(e) => {
+                set('canton', e.target.value);
+                set('parroquia', '');
+              }}
             >
               <option value="">Selecciona…</option>
-              {CANTONES_LISTA.map((c) => (
-                <option key={c} value={c}>{c}</option>
+              {CANTONES_OPCIONES.map((c) => (
+                <option key={c.nombre} value={c.nombre} disabled={!c.habilitado}>
+                  {c.habilitado ? c.nombre : `${c.nombre} (Próximamente)`}
+                </option>
               ))}
             </select>
             <ErrorCampo k="canton" />
           </div>
+
+          {tieneCatalogoParroquias && (
+            <div>
+              <label htmlFor="parroquia" className="etiqueta">Parroquia *</label>
+              <select
+                id="parroquia"
+                className="campo"
+                value={f.parroquia}
+                disabled={bloqueadoPorCupo}
+                onChange={(e) => set('parroquia', e.target.value)}
+              >
+                <option value="">Selecciona parroquia…</option>
+                {parroquiasCanton.urbanas.length > 0 && (
+                  <optgroup label="Parroquias Urbanas (16)">
+                    {parroquiasCanton.urbanas.map((p) => (
+                      <option key={p} value={p}>{p}</option>
+                    ))}
+                  </optgroup>
+                )}
+                {parroquiasCanton.rurales.length > 0 && (
+                  <optgroup label="Parroquias Rurales (5)">
+                    {parroquiasCanton.rurales.map((p) => (
+                      <option key={p} value={p}>{p}</option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+              <ErrorCampo k="parroquia" />
+            </div>
+          )}
+
           <div>
-            <label htmlFor="sector" className="etiqueta">Sector / Parroquia *</label>
+            <label htmlFor="sector" className="etiqueta">Sector / Barrio / Cooperativa *</label>
             <input
               id="sector"
               className="campo"
-              placeholder="Ej.: Guasmo Sur"
+              placeholder="Ej.: Mucho Lote 2, Guasmo Sur, Bastión Popular…"
               value={f.sector}
               disabled={bloqueadoPorCupo}
               onChange={(e) => set('sector', e.target.value)}
