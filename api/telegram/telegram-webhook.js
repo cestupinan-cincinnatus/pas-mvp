@@ -37,6 +37,9 @@ const limpiar = (s, max) =>
     .trim()
     .slice(0, max) || null;
 
+// El trigger AFTER INSERT pone el código después del RETURNING, así que al insertar llega null.
+const codigoPre = (a) => a.codigo || `PRE-${String(a.id).padStart(4, '0')}`;
+
 const urlOk = (u) => typeof u === 'string' && /^https:\/\/\S+$/.test(u);
 
 const NIVEL_TXT = {
@@ -58,6 +61,13 @@ const INMUEBLES = {
   inm_otro: 'Otro / vía pública',
 };
 
+const VIVIENDAS = { viv_sin_dano: 'sin_dano', viv_dano_parcial: 'dano_parcial', viv_colapso: 'colapso' };
+const VIVIENDA_TXT = { sin_dano: 'Sin daño visible', dano_parcial: 'Daño parcial', colapso: 'Colapso / destrucción' };
+const GRUPOS = { vg_mayores: 'mayores', vg_ninos: 'ninos', vg_discapacidad: 'discapacidad', vg_embarazadas: 'embarazadas' };
+const GRUPO_TXT = { mayores: 'Adultos mayores', ninos: 'Niños', discapacidad: 'Discapacidad', embarazadas: 'Embarazadas' };
+const gruposValidos = (arr) => (Array.isArray(arr) ? [...new Set(arr)].filter((g) => Object.hasOwn(GRUPO_TXT, g)) : []);
+const gruposTxt = (arr) => gruposValidos(arr).map((g) => GRUPO_TXT[g]).join(', ');
+
 // Validadores estrictos
 function validarNombresCompletos(texto) {
   const limpio = limpiar(texto, 120);
@@ -69,10 +79,21 @@ function validarNombresCompletos(texto) {
   return partes.join(' ');
 }
 
+// Cédula ecuatoriana (persona natural): provincia 01-24 o 30, tercer dígito < 6, dígito verificador módulo 10.
 function validarCedula(texto) {
   const limpio = String(texto ?? '').trim();
   if (!/^\d{10}$/.test(limpio)) return null;
-  return limpio;
+  const prov = Number(limpio.slice(0, 2));
+  if (!((prov >= 1 && prov <= 24) || prov === 30)) return null;
+  if (Number(limpio[2]) >= 6) return null;
+  let suma = 0;
+  for (let i = 0; i < 9; i += 1) {
+    let v = Number(limpio[i]) * (i % 2 === 0 ? 2 : 1);
+    if (v > 9) v -= 9;
+    suma += v;
+  }
+  const verificador = (10 - (suma % 10)) % 10;
+  return verificador === Number(limpio[9]) ? limpio : null;
 }
 
 function validarTelefono(texto) {
@@ -174,6 +195,23 @@ const tecladoInmueble = () => ({
       { text: '🏬 Edificio', callback_data: 'inm_edificio' },
       { text: '🛣 Otro / vía pública', callback_data: 'inm_otro' },
     ],
+  ],
+});
+
+const tecladoVivienda = () => ({
+  inline_keyboard: [
+    [{ text: '✅ Sin daño visible', callback_data: 'viv_sin_dano' }],
+    [{ text: '🧱 Daño parcial', callback_data: 'viv_dano_parcial' }],
+    [{ text: '🏚 Colapso / destrucción', callback_data: 'viv_colapso' }],
+  ],
+});
+
+const tecladoGrupos = (sel = []) => ({
+  inline_keyboard: [
+    ...Object.entries(GRUPOS).map(([cb, g]) => [
+      { text: `${sel.includes(g) ? '✅' : '▫️'} ${GRUPO_TXT[g]}`, callback_data: cb },
+    ]),
+    [{ text: '➡️ Listo', callback_data: 'vg_listo' }],
   ],
 });
 
@@ -341,6 +379,14 @@ function mensajeValidacionCampo(d) {
         '¿Es correcta esta información?',
       ].join('\n');
 
+    case 'vivienda':
+      return [
+        '🔎 <b>Confirmación del estado de la vivienda</b>',
+        `Estado: <b>${esc(VIVIENDA_TXT[pend.estado_vivienda_estimado] || 'No indicado')}</b>`,
+        '',
+        '¿Es correcta esta información?',
+      ].join('\n');
+
     case 'personas':
       return [
         '🔎 <b>Confirmación de personas afectadas</b>',
@@ -368,8 +414,8 @@ function mensajeValidacionCampo(d) {
     case 'vulnerables':
       return [
         '🔎 <b>Confirmación de grupo vulnerable</b>',
-        `Grupo vulnerable (3ra edad, embarazadas, niños o discapacidad): <b>${
-          pend.tiene_vulnerables ? 'Sí' : 'No'
+        `Grupo vulnerable: <b>${
+          pend.tiene_vulnerables ? esc(gruposTxt(pend.vulnerables_estimados) || 'Sí') : 'No'
         }</b>`,
         '',
         '¿Es correcta esta información?',
@@ -411,10 +457,11 @@ function resumenBorrador(d) {
     `• <b>GPS:</b> ${gps}`,
     `• <b>Sector:</b> ${esc(d.sector || 'No indicado')}${d.referencia ? ` (${esc(d.referencia)})` : ''}`,
     `• <b>Lugar:</b> ${esc(INMUEBLES[d.tipo_inmueble] || d.tipo_inmueble || 'No indicado')}`,
+    `• <b>Estado de la vivienda:</b> ${esc(VIVIENDA_TXT[d.estado_vivienda_estimado] || 'No indicado')}`,
     `• <b>Personas afectadas:</b> ${d.personas_estimadas ?? 'No indicado'}`,
     `• <b>Atrapados:</b> ${d.personas_atrapadas ? 'Sí 🔴' : 'No'}`,
     `• <b>Mascotas:</b> ${d.tiene_mascotas ? 'Sí' : 'No'}`,
-    `• <b>Grupo vulnerable:</b> ${d.tiene_vulnerables ? 'Sí' : 'No'}`,
+    `• <b>Grupo vulnerable:</b> ${d.tiene_vulnerables ? esc(gruposTxt(d.vulnerables_estimados) || 'Sí') : 'No'}`,
     `• <b>Relato:</b> ${d.relato ? esc(d.relato) : 'No indicado'}`,
     `• <b>Evidencia:</b> ${d.video_file_id ? 'Video adjunto 🎥' : d.photo_file_id ? 'Foto adjunta 📷' : 'Sin evidencia (menor prioridad / mayor validación)'}`,
   ].join('\n');
@@ -489,6 +536,14 @@ async function reenviarPaso(chatId, draft, avisoPrevio = null) {
     case 'validando_inmueble':
       return sendMsg(chatId, `${prefijo}${mensajeValidacionCampo(d)}`, {
         reply_markup: tecladoValidarCampo(),
+      });
+    case 'esperando_vivienda':
+      return sendMsg(chatId, `${prefijo}🏚 Indica el <b>estado de la vivienda</b>:`, { reply_markup: tecladoVivienda() });
+    case 'validando_vivienda':
+      return sendMsg(chatId, `${prefijo}${mensajeValidacionCampo(d)}`, { reply_markup: tecladoValidarCampo() });
+    case 'esperando_grupos':
+      return sendMsg(chatId, `${prefijo}🩺 Marca los grupos vulnerables presentes y pulsa <b>Listo</b>:`, {
+        reply_markup: tecladoGrupos(gruposValidos(d.grupos_tmp)),
       });
     case 'esperando_personas':
       return sendMsg(
@@ -566,7 +621,7 @@ async function notificarSalaSituacional(alerta, d, chatId) {
     console.error('Falta TELEGRAM_STAFF_CHAT_ID: no se avisó al staff');
     return null;
   }
-  const code = esc(alerta.codigo || `PRE-${alerta.id}`);
+  const code = esc(codigoPre(alerta));
   const lines = [
     `🚨 <b>Canal de alertas ciudadanas · ${code}</b>`,
     `• <b>Prioridad:</b> <b>${esc(String(alerta.prioridad_sugerida || 'amarillo').toUpperCase())}</b>`,
@@ -575,18 +630,19 @@ async function notificarSalaSituacional(alerta, d, chatId) {
     `• <b>Usuario Telegram:</b> ${esc(d.telegram_usuario || 'Sin @usuario')} · <b>ID:</b> <code>${chatId}</code>`,
     `• <b>Nivel agua:</b> ${esc(NIVEL_TXT[d.nivel_agua_estimado] || 'N/D')} · <b>Lugar:</b> ${esc(INMUEBLES[d.tipo_inmueble] || d.tipo_inmueble || 'N/D')}`,
     `• <b>Sector:</b> ${esc(d.canton || 'Guayaquil')} / ${esc(d.sector || 'Sin sector')}${d.referencia ? ` (${esc(d.referencia)})` : ''}`,
+    `• <b>Vivienda:</b> ${esc(VIVIENDA_TXT[d.estado_vivienda_estimado] || 'N/D')}`,
     `• <b>Personas afectadas:</b> ${d.personas_estimadas ?? 'N/D'} · <b>Atrapados:</b> ${d.personas_atrapadas ? 'SÍ' : 'No'}`,
-    `• <b>Mascotas:</b> ${d.tiene_mascotas ? 'Sí' : 'No'} · <b>Grupo vulnerable:</b> ${d.tiene_vulnerables ? 'Sí' : 'No'}`,
+    `• <b>Mascotas:</b> ${d.tiene_mascotas ? 'Sí' : 'No'} · <b>Grupo vulnerable:</b> ${d.tiene_vulnerables ? esc(gruposTxt(d.vulnerables_estimados) || 'Sí') : 'No'}`,
     `• <b>Relato:</b> ${d.relato ? esc(d.relato) : 'Sin relato'}`,
     `• <b>Evidencia:</b> ${d.video_file_id ? 'Video' : d.photo_file_id ? 'Foto' : 'No (menor prioridad / mayor validación)'}`,
     `• <b>Mapa:</b> https://maps.google.com/?q=${d.lat},${d.lon}`,
   ];
-  const msgRes = await sendMsg(TELEGRAM_STAFF_CHAT_ID, lines.join('\n'));
-  const cod = alerta.codigo || `PRE-${alerta.id}`;
+  const msgRes = await sendMsg(TELEGRAM_STAFF_CHAT_ID, lines.join('\n'), { protect_content: true });
+  const cod = codigoPre(alerta);
   if (d.video_file_id) {
-    await tg('sendVideo', { chat_id: TELEGRAM_STAFF_CHAT_ID, video: d.video_file_id, caption: `🎥 ${cod}` });
+    await tg('sendVideo', { chat_id: TELEGRAM_STAFF_CHAT_ID, video: d.video_file_id, caption: `🎥 ${cod}`, protect_content: true });
   } else if (d.photo_file_id) {
-    await tg('sendPhoto', { chat_id: TELEGRAM_STAFF_CHAT_ID, photo: d.photo_file_id, caption: `📷 ${cod}` });
+    await tg('sendPhoto', { chat_id: TELEGRAM_STAFF_CHAT_ID, photo: d.photo_file_id, caption: `📷 ${cod}`, protect_content: true });
   }
   return msgRes?.result?.message_id || null;
 }
@@ -640,11 +696,11 @@ async function confirmarAlerta(cq, chatId, telegram_usuario) {
     tipo_inmueble: d.tipo_inmueble || null,
     personas_estimadas: d.personas_estimadas ?? null,
     nivel_agua_estimado: d.nivel_agua_estimado || 'patio_calle',
-    estado_vivienda_estimado: d.estado_vivienda_estimado || 'sin_dano',
+    estado_vivienda_estimado: Object.hasOwn(VIVIENDA_TXT, d.estado_vivienda_estimado) ? d.estado_vivienda_estimado : 'sin_dano',
     personas_atrapadas: atrapados,
     tiene_mascotas: d.tiene_mascotas === true,
-    tiene_vulnerables: d.tiene_vulnerables === true,
-    vulnerables_estimados: [],
+    tiene_vulnerables: d.tiene_vulnerables === true || gruposValidos(d.vulnerables_estimados).length > 0,
+    vulnerables_estimados: gruposValidos(d.vulnerables_estimados),
     relato: d.relato || null,
     photo_file_id: d.video_file_id ? null : d.photo_file_id || null,
     video_file_id: d.video_file_id || null,
@@ -672,7 +728,7 @@ async function confirmarAlerta(cq, chatId, telegram_usuario) {
     sendMsg(
       chatId,
       [
-        `✅ <b>Pre-alerta registrada (${esc(insertada.codigo || `PRE-${insertada.id}`)})</b>`,
+        `✅ <b>Pre-alerta registrada (${esc(codigoPre(insertada))})</b>`,
         `📍 ${d.lat.toFixed(5)}, ${d.lon.toFixed(5)} · Sector: ${esc(fila.sector)}`,
         'Queda pendiente de verificación por el equipo de monitoreo.',
         '',
@@ -778,8 +834,18 @@ async function aplicarCampoSi(chatId, draft) {
 
     case 'inmueble': {
       if (draft.paso !== 'validando_inmueble') break;
-      await saveDraft(chatId, 'esperando_personas', {
+      await saveDraft(chatId, 'esperando_vivienda', {
         tipo_inmueble: pend.tipo_inmueble,
+        pendiente_campo: null,
+      });
+      await sendMsg(chatId, '🏚 Indica el <b>estado de la vivienda</b>:', { reply_markup: tecladoVivienda() });
+      return;
+    }
+
+    case 'vivienda': {
+      if (draft.paso !== 'validando_vivienda') break;
+      await saveDraft(chatId, 'esperando_personas', {
+        estado_vivienda_estimado: pend.estado_vivienda_estimado,
         pendiente_campo: null,
       });
       await sendMsg(
@@ -831,7 +897,9 @@ async function aplicarCampoSi(chatId, draft) {
     case 'vulnerables': {
       if (draft.paso !== 'validando_vulnerables') break;
       await saveDraft(chatId, 'esperando_relato', {
-        tiene_vulnerables: pend.tiene_vulnerables,
+        tiene_vulnerables: pend.tiene_vulnerables === true,
+        vulnerables_estimados: gruposValidos(pend.vulnerables_estimados),
+        grupos_tmp: null,
         pendiente_campo: null,
       });
       await sendMsg(chatId, '📝 Escribe un <b>relato breve</b> en texto de lo que está ocurriendo:', {
@@ -923,6 +991,12 @@ async function aplicarCampoNo(chatId, draft) {
       await saveDraft(chatId, 'esperando_inmueble', { pendiente_campo: null });
       await sendMsg(chatId, '⏸ Operación pausada para corrección. Selecciona nuevamente el <b>tipo de lugar</b>:', {
         reply_markup: tecladoInmueble(),
+      });
+      return;
+    case 'vivienda':
+      await saveDraft(chatId, 'esperando_vivienda', { pendiente_campo: null });
+      await sendMsg(chatId, '⏸ Operación pausada para corrección. Indica nuevamente el <b>estado de la vivienda</b>:', {
+        reply_markup: tecladoVivienda(),
       });
       return;
     case 'personas':
@@ -1043,13 +1117,68 @@ async function manejarCallback(cq, draft) {
     return;
   }
 
+  if (Object.hasOwn(VIVIENDAS, action)) {
+    if (draft.paso !== 'esperando_vivienda') {
+      await reenviarPaso(chatId, draft, '⚠️ Ese botón no corresponde al paso actual.');
+      return;
+    }
+    const updated = await saveDraft(chatId, 'validando_vivienda', {
+      pendiente_campo: { tipo: 'vivienda', estado_vivienda_estimado: VIVIENDAS[action] },
+    });
+    await sendMsg(chatId, mensajeValidacionCampo(updated.datos), { reply_markup: tecladoValidarCampo() });
+    return;
+  }
+
   if (action === 'vuln_si' || action === 'vuln_no') {
     if (draft.paso !== 'esperando_vulnerables') {
       await reenviarPaso(chatId, draft, '⚠️ Ese botón no corresponde al paso actual.');
       return;
     }
+    if (action === 'vuln_si') {
+      await saveDraft(chatId, 'esperando_grupos', { grupos_tmp: [] });
+      await sendMsg(chatId, '🩺 Marca los grupos vulnerables presentes y pulsa <b>Listo</b>:', {
+        reply_markup: tecladoGrupos([]),
+      });
+      return;
+    }
     const updated = await saveDraft(chatId, 'validando_vulnerables', {
-      pendiente_campo: { tipo: 'vulnerables', tiene_vulnerables: action === 'vuln_si' },
+      pendiente_campo: { tipo: 'vulnerables', tiene_vulnerables: false, vulnerables_estimados: [] },
+    });
+    await sendMsg(chatId, mensajeValidacionCampo(updated.datos), { reply_markup: tecladoValidarCampo() });
+    return;
+  }
+
+  if (Object.hasOwn(GRUPOS, action)) {
+    if (draft.paso !== 'esperando_grupos') {
+      await reenviarPaso(chatId, draft, '⚠️ Ese botón no corresponde al paso actual.');
+      return;
+    }
+    const g = GRUPOS[action];
+    const actuales = gruposValidos(draft.datos?.grupos_tmp);
+    const nuevos = actuales.includes(g) ? actuales.filter((x) => x !== g) : [...actuales, g];
+    await saveDraft(chatId, 'esperando_grupos', { grupos_tmp: nuevos });
+    if (cq.message?.message_id) {
+      await tg('editMessageReplyMarkup', {
+        chat_id: chatId,
+        message_id: cq.message.message_id,
+        reply_markup: tecladoGrupos(nuevos),
+      });
+    }
+    return;
+  }
+
+  if (action === 'vg_listo') {
+    if (draft.paso !== 'esperando_grupos') {
+      await reenviarPaso(chatId, draft, '⚠️ Ese botón no corresponde al paso actual.');
+      return;
+    }
+    const sel = gruposValidos(draft.datos?.grupos_tmp);
+    if (sel.length === 0) {
+      await reenviarPaso(chatId, draft, '⚠️ Marca al menos un grupo, o vuelve atrás con /start si no hay ninguno.');
+      return;
+    }
+    const updated = await saveDraft(chatId, 'validando_vulnerables', {
+      pendiente_campo: { tipo: 'vulnerables', tiene_vulnerables: true, vulnerables_estimados: sel },
     });
     await sendMsg(chatId, mensajeValidacionCampo(updated.datos), { reply_markup: tecladoValidarCampo() });
     return;
@@ -1199,7 +1328,7 @@ async function manejarMensaje(msg, draft) {
         await reenviarPaso(
           chatId,
           draft,
-          '⚠️ La cédula debe tener exactamente <b>10 dígitos numéricos</b> (sin letras ni guiones).'
+          '⚠️ La cédula no es válida. Debe tener <b>10 dígitos</b> y un número verificador correcto (sin letras ni guiones). Revísala e inténtalo de nuevo.'
         );
         return;
       }
