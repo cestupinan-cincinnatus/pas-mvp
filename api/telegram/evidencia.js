@@ -1,5 +1,7 @@
 // GET /api/telegram/evidencia?id=<pre_alerta_id>
 // Sirve la foto/video de una pre-alerta SOLO a usuarios autenticados y activos.
+//// GET /api/telegram/evidencia?id=<pre_alerta_id>
+// Sirve la foto/video de una pre-alerta SOLO a usuarios autenticados y activos.
 // Nunca expone la URL de Telegram (contiene el token del bot).
 // Variables: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY (o VITE_SUPABASE_ANON_KEY), TELEGRAM_BOT_TOKEN
 import { createClient } from '@supabase/supabase-js';
@@ -34,9 +36,11 @@ export default async function handler(req, res) {
       global: { headers: { Authorization: `Bearer ${m[1]}` } },
       auth: { persistSession: false, autoRefreshToken: false },
     });
-    const { data: activo, error: eAuth } = await usuario.rpc('es_usuario_activo');
+    // Si la RLS de pre_alertas deja ver la fila, el usuario (operador/admin activo) está autorizado.
+    const { data: visible, error: eAuth } = await usuario
+      .from('pre_alertas').select('id').eq('id', id).maybeSingle();
     if (eAuth) return res.status(401).json({ error: 'Sesión inválida' });
-    if (activo !== true) return res.status(403).json({ error: 'Sin permiso' });
+    if (!visible) return res.status(404).json({ error: 'No encontrado' });
 
     // 2) file_id sale de la BD, nunca del cliente
     const admin = createClient(SUPABASE_URL, SERVICE_KEY, {
