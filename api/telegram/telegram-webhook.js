@@ -14,6 +14,8 @@ const INFO_URL = process.env.PAS_INFO_URL || '';
 const EMERGENCY_URL = process.env.PAS_EMERGENCY_URL || INFO_URL;
 const COOLDOWN_SECONDS = 45;
 const MAX_PERSONAS_RAZONABLE = 200;
+const MAX_VIDEO_BYTES = 20 * 1024 * 1024; // límite de descarga de la Bot API (getFile)
+const MAX_VIDEO_SEG = 120;
 
 const supabase =
   SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
@@ -384,7 +386,7 @@ function mensajeValidacionCampo(d) {
     case 'foto':
       return [
         '🔎 <b>Confirmación de fotografía</b>',
-        'Se recibió la foto de evidencia.',
+        pend.video_file_id ? 'Se recibió el video de evidencia.' : 'Se recibió la foto de evidencia.',
         '',
         '¿Es correcta esta información?',
       ].join('\n');
@@ -414,7 +416,7 @@ function resumenBorrador(d) {
     `• <b>Mascotas:</b> ${d.tiene_mascotas ? 'Sí' : 'No'}`,
     `• <b>Grupo vulnerable:</b> ${d.tiene_vulnerables ? 'Sí' : 'No'}`,
     `• <b>Relato:</b> ${d.relato ? esc(d.relato) : 'No indicado'}`,
-    `• <b>Foto:</b> ${d.photo_file_id ? 'Adjunta 📷' : 'Sin foto (menor prioridad / mayor validación)'}`,
+    `• <b>Evidencia:</b> ${d.video_file_id ? 'Video adjunto 🎥' : d.photo_file_id ? 'Foto adjunta 📷' : 'Sin evidencia (menor prioridad / mayor validación)'}`,
   ].join('\n');
 }
 
@@ -534,7 +536,7 @@ async function reenviarPaso(chatId, draft, avisoPrevio = null) {
         reply_markup: tecladoValidarCampo(),
       });
     case 'esperando_foto':
-      return sendMsg(chatId, `${prefijo}📷 Agrega una <b>foto como evidencia</b> o pulsa <b>Omitir foto</b>.`, {
+      return sendMsg(chatId, `${prefijo}📷 Agrega una <b>foto o video como evidencia</b> o pulsa <b>Omitir foto</b>.`, {
         reply_markup: tecladoFoto(),
       });
     case 'validando_foto':
@@ -576,16 +578,15 @@ async function notificarSalaSituacional(alerta, d, chatId) {
     `• <b>Personas afectadas:</b> ${d.personas_estimadas ?? 'N/D'} · <b>Atrapados:</b> ${d.personas_atrapadas ? 'SÍ' : 'No'}`,
     `• <b>Mascotas:</b> ${d.tiene_mascotas ? 'Sí' : 'No'} · <b>Grupo vulnerable:</b> ${d.tiene_vulnerables ? 'Sí' : 'No'}`,
     `• <b>Relato:</b> ${d.relato ? esc(d.relato) : 'Sin relato'}`,
-    `• <b>Evidencia foto:</b> ${d.photo_file_id ? 'Sí' : 'No (menor prioridad / mayor validación)'}`,
+    `• <b>Evidencia:</b> ${d.video_file_id ? 'Video' : d.photo_file_id ? 'Foto' : 'No (menor prioridad / mayor validación)'}`,
     `• <b>Mapa:</b> https://maps.google.com/?q=${d.lat},${d.lon}`,
   ];
   const msgRes = await sendMsg(TELEGRAM_STAFF_CHAT_ID, lines.join('\n'));
-  if (d.photo_file_id) {
-    await tg('sendPhoto', {
-      chat_id: TELEGRAM_STAFF_CHAT_ID,
-      photo: d.photo_file_id,
-      caption: `📷 ${alerta.codigo || `PRE-${alerta.id}`}`,
-    });
+  const cod = alerta.codigo || `PRE-${alerta.id}`;
+  if (d.video_file_id) {
+    await tg('sendVideo', { chat_id: TELEGRAM_STAFF_CHAT_ID, video: d.video_file_id, caption: `🎥 ${cod}` });
+  } else if (d.photo_file_id) {
+    await tg('sendPhoto', { chat_id: TELEGRAM_STAFF_CHAT_ID, photo: d.photo_file_id, caption: `📷 ${cod}` });
   }
   return msgRes?.result?.message_id || null;
 }
@@ -613,7 +614,7 @@ async function confirmarAlerta(cq, chatId, telegram_usuario) {
   }
 
   const atrapados = d.personas_atrapadas === true;
-  const sinEvidenciaFoto = !d.photo_file_id;
+  const sinEvidenciaFoto = !d.photo_file_id && !d.video_file_id;
   const prioridad = atrapados
     ? 'rojo'
     : sinEvidenciaFoto
@@ -645,7 +646,8 @@ async function confirmarAlerta(cq, chatId, telegram_usuario) {
     tiene_vulnerables: d.tiene_vulnerables === true,
     vulnerables_estimados: [],
     relato: d.relato || null,
-    photo_file_id: d.photo_file_id || null,
+    photo_file_id: d.video_file_id ? null : d.photo_file_id || null,
+    video_file_id: d.video_file_id || null,
     prioridad_sugerida: prioridad,
   };
 
@@ -848,7 +850,7 @@ async function aplicarCampoSi(chatId, draft) {
       if (siguiente === 'confirmando') {
         await sendMsg(chatId, resumenBorrador(updated.datos), { reply_markup: tecladoConfirmar() });
       } else {
-        await sendMsg(chatId, '📷 Agrega una <b>foto como evidencia</b> o pulsa <b>Omitir foto</b>.', {
+        await sendMsg(chatId, '📷 Agrega una <b>foto o video como evidencia</b> o pulsa <b>Omitir foto</b>.', {
           reply_markup: tecladoFoto(),
         });
       }
@@ -858,7 +860,8 @@ async function aplicarCampoSi(chatId, draft) {
     case 'foto': {
       if (draft.paso !== 'validando_foto') break;
       const updated = await saveDraft(chatId, 'confirmando', {
-        photo_file_id: pend.photo_file_id,
+        photo_file_id: pend.photo_file_id || null,
+        video_file_id: pend.video_file_id || null,
         pendiente_campo: null,
       });
       await sendMsg(chatId, resumenBorrador(updated.datos), { reply_markup: tecladoConfirmar() });
@@ -962,7 +965,7 @@ async function aplicarCampoNo(chatId, draft) {
       await saveDraft(chatId, 'esperando_foto', { pendiente_campo: null });
       await sendMsg(
         chatId,
-        '⏸ Operación pausada para corrección. Agrega una foto como evidencia o pulsa <b>Omitir foto</b>:',
+        '⏸ Operación pausada para corrección. Agrega una foto o video como evidencia o pulsa <b>Omitir foto</b>:',
         { reply_markup: tecladoFoto() }
       );
       return;
@@ -1067,7 +1070,7 @@ async function manejarCallback(cq, draft) {
       await reenviarPaso(chatId, draft, '⚠️ Ya pasaste o aún no llegas al paso de foto.');
       return;
     }
-    await saveDraft(chatId, 'confirmando_sin_foto', { photo_file_id: null });
+    await saveDraft(chatId, 'confirmando_sin_foto', { photo_file_id: null, video_file_id: null });
     await sendMsg(
       chatId,
       '⚠️ <b>Aviso:</b> En caso de no adjuntar una foto o una evidencia válida de la situación, su alerta va a perder prioridad o va a tardar más en ser validada.\n\n¿Deseas agregar una foto o continuar sin foto?',
@@ -1082,7 +1085,7 @@ async function manejarCallback(cq, draft) {
       return;
     }
     await saveDraft(chatId, 'esperando_foto', {});
-    await sendMsg(chatId, '📷 Agrega una foto como evidencia o pulsa <b>Omitir foto</b>:', {
+    await sendMsg(chatId, '📷 Agrega una foto o video como evidencia o pulsa <b>Omitir foto</b>:', {
       reply_markup: tecladoFoto(),
     });
     return;
@@ -1093,7 +1096,7 @@ async function manejarCallback(cq, draft) {
       await reenviarPaso(chatId, draft, '⚠️ Ese botón no corresponde al paso actual.');
       return;
     }
-    const updated = await saveDraft(chatId, 'confirmando', { photo_file_id: null });
+    const updated = await saveDraft(chatId, 'confirmando', { photo_file_id: null, video_file_id: null });
     await sendMsg(chatId, resumenBorrador(updated.datos), { reply_markup: tecladoConfirmar() });
     return;
   }
@@ -1324,11 +1327,18 @@ async function manejarMensaje(msg, draft) {
     }
 
     case 'esperando_foto': {
-      if (tieneFoto) {
-        const best = msg.photo[msg.photo.length - 1];
-        const updated = await saveDraft(chatId, 'validando_foto', {
-          pendiente_campo: { tipo: 'foto', photo_file_id: best.file_id },
-        });
+      const video = msg.video;
+      if (video?.file_id) {
+        if (Number(video.file_size) > MAX_VIDEO_BYTES || Number(video.duration) > MAX_VIDEO_SEG) {
+          await reenviarPaso(chatId, draft, '⚠️ El video es muy pesado o largo (máx. 20 MB y 2 min). Envía uno más corto o una foto.');
+          return;
+        }
+      }
+      if (tieneFoto || video?.file_id) {
+        const pend = video?.file_id
+          ? { tipo: 'foto', video_file_id: video.file_id }
+          : { tipo: 'foto', photo_file_id: msg.photo[msg.photo.length - 1].file_id };
+        const updated = await saveDraft(chatId, 'validando_foto', { pendiente_campo: pend });
         await sendMsg(chatId, mensajeValidacionCampo(updated.datos), {
           reply_markup: tecladoValidarCampo('❌ No, cambiar foto'),
         });
@@ -1337,12 +1347,12 @@ async function manejarMensaje(msg, draft) {
       const tipoRecibido = tieneUbicacion
         ? 'una ubicación'
         : tieneOtroArchivo
-          ? 'un archivo no compatible'
+          ? 'un archivo no compatible (solo foto o video)'
           : 'un texto';
       await reenviarPaso(
         chatId,
         draft,
-        `⚠️ Recibí ${tipoRecibido}, pero en este paso debes agregar una foto como evidencia o pulsar <b>Omitir foto</b>.`
+        `⚠️ Recibí ${tipoRecibido}, pero en este paso debes agregar una foto o video como evidencia o pulsar <b>Omitir foto</b>.`
       );
       return;
     }
