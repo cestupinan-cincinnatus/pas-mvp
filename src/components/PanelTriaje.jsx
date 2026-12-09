@@ -45,12 +45,23 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
   const [filtroEstado, setFiltroEstado] = useState('todos');
   const [filtroSemaforo, setFiltroSemaforo] = useState('todos');
   const [filtroCanton, setFiltroCanton] = useState('todos');
+  const [filtroParroquia, setFiltroParroquia] = useState('todas');
   const [busqueda, setBusqueda] = useState('');
   const [aviso, setAviso] = useState('');
 
-  const cantones = useMemo(
-    () => Array.from(new Set([...CANTONES_LISTA, ...reportes.map((r) => r.canton).filter(Boolean)])).sort((a, b) => a.localeCompare(b, 'es')),
-    [reportes]
+  const opcionesCanton = useMemo(() => {
+    const mapa = new Map(CANTONES_OPCIONES.map((c) => [c.nombre, c]));
+    reportes.forEach((r) => {
+      if (r.canton && !mapa.has(r.canton)) {
+        mapa.set(r.canton, { nombre: r.canton, habilitado: false });
+      }
+    });
+    return Array.from(mapa.values());
+  }, [reportes]);
+
+  const parroquiasFiltro = useMemo(
+    () => (filtroCanton === 'todos' ? { urbanas: [], rurales: [] } : obtenerParroquiasCanton(filtroCanton)),
+    [filtroCanton]
   );
 
   const lista = useMemo(() => {
@@ -59,13 +70,17 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
       if (filtroEstado !== 'todos' && r.estado !== filtroEstado) return false;
       if (filtroSemaforo !== 'todos' && r.prioridad !== filtroSemaforo) return false;
       if (filtroCanton !== 'todos' && r.canton !== filtroCanton) return false;
+      if (filtroParroquia !== 'todas') {
+        const ubicacion = `${r.parroquia || ''} ${r.sector || ''}`.toLowerCase();
+        if (!ubicacion.includes(filtroParroquia.toLowerCase())) return false;
+      }
       if (!q) return true;
       const codigoTexto = String(etiquetaReporte(r) || r.id || '').toLowerCase();
-      const ubicacionTexto = `${r.canton || ''} ${r.sector || ''}`.toLowerCase();
+      const ubicacionTexto = `${r.canton || ''} ${r.parroquia || ''} ${r.sector || ''}`.toLowerCase();
       return codigoTexto.includes(q) || ubicacionTexto.includes(q);
     });
     return ordenarPorGravedad(filtrada).sort((a, b) => (a.estado === 'atendido') - (b.estado === 'atendido'));
-  }, [reportes, filtroEstado, filtroSemaforo, filtroCanton, busqueda]);
+  }, [reportes, filtroEstado, filtroSemaforo, filtroCanton, filtroParroquia, busqueda]);
 
   const alAvanzar = async (r) => {
     setAviso('');
@@ -105,13 +120,18 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <select
             value={filtroCanton}
-            onChange={(e) => setFiltroCanton(e.target.value)}
+            onChange={(e) => {
+              setFiltroCanton(e.target.value);
+              setFiltroParroquia('todas');
+            }}
             aria-label="Filtrar por ubicación o cantón"
             className="min-h-[42px] w-full rounded-lg bg-pizarra-700 px-3 text-sm font-semibold text-humo focus:outline-none focus:ring-2 focus:ring-cian"
           >
-            <option value="todos">Todas las ubicaciones</option>
-            {cantones.map((c) => (
-              <option key={c} value={c}>{c}</option>
+            <option value="todos">Todos los cantones</option>
+            {opcionesCanton.map((c) => (
+              <option key={c.nombre} value={c.nombre} disabled={!c.habilitado}>
+                {c.habilitado ? c.nombre : `${c.nombre} (Próximamente)`}
+              </option>
             ))}
           </select>
 
@@ -127,11 +147,36 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
           </select>
         </div>
 
+        {(parroquiasFiltro.urbanas.length > 0 || parroquiasFiltro.rurales.length > 0) && (
+          <select
+            value={filtroParroquia}
+            onChange={(e) => setFiltroParroquia(e.target.value)}
+            aria-label="Filtrar por parroquia"
+            className="min-h-[42px] w-full rounded-lg bg-pizarra-700 px-3 text-sm font-semibold text-humo focus:outline-none focus:ring-2 focus:ring-cian"
+          >
+            <option value="todas">Todas las parroquias ({filtroCanton})</option>
+            {parroquiasFiltro.urbanas.length > 0 && (
+              <optgroup label="Parroquias Urbanas (16)">
+                {parroquiasFiltro.urbanas.map((p) => (
+                  <option key={p} value={p}>{p}</option>
+                ))}
+              </optgroup>
+            )}
+            {parroquiasFiltro.rurales.length > 0 && (
+              <optgroup label="Parroquias Rurales (5)">
+                {parroquiasFiltro.rurales.map((p) => (
+                  <option key={p} value={p}>{p}</option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+        )}
+
         <input
           type="search"
           value={busqueda}
           onChange={(e) => setBusqueda(e.target.value)}
-          placeholder="Buscar por código (PAS-0001) o sector..."
+          placeholder="Buscar por código (PAS-0001), parroquia o sector..."
           aria-label="Buscar por código o ubicación"
           className="min-h-[42px] w-full rounded-lg bg-pizarra-700 px-3 text-sm text-humo placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-cian"
         />
@@ -243,4 +288,3 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
     </div>
   );
 }
-
