@@ -10,7 +10,8 @@ import {
   ordenarPorGravedad,
   siguienteEstado,
 } from '../lib/reportes.js';
-import { CANTONES_LISTA } from '../lib/config.js';
+import { CANTONES_OPCIONES } from '../lib/cantones.js';
+import { obtenerParroquiasCanton } from '../lib/parroquiasGuayaquil.js';
 
 const FILTROS_ESTADO = [
   ['todos', 'Todos'],
