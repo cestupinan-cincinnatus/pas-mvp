@@ -5,6 +5,7 @@ import { useAuth, ETIQUETA_ROL } from '../lib/auth.js';
 import {
   confirmarPreAlertaComoReporte,
   descartarPreAlerta,
+  eliminarPreAlerta,
   ETIQUETA_ESTADO_PRE_ALERTA,
   pasarPreAlertaATriaje,
   usePreAlertas,
@@ -90,6 +91,8 @@ function ModalEvidencia({ pa, onCerrar }) {
   );
 }
 
+const TIPO_INMUEBLE = { inm_casa: 'Casa', inm_departamento: 'Departamento', inm_edificio: 'Edificio', inm_otro: 'Otro / vía pública' };
+
 const VULNERABLES_OPCIONES = ['mayores', 'ninos', 'discapacidad', 'embarazadas'];
 
 function construirFormulario(pa) {
@@ -98,7 +101,7 @@ function construirFormulario(pa) {
     sector: pa.sector || '',
     lat: pa.lat ?? '',
     lon: pa.lon ?? '',
-    contacto: pa.contacto || pa.telegram_usuario || 'Vecino Telegram',
+    contacto: pa.contacto || pa.nombres || pa.telegram_usuario || 'Vecino Telegram',
     telefono: pa.telefono || 'Sin teléfono',
     personas: pa.personas_estimadas && Number(pa.personas_estimadas) >= 1 ? Number(pa.personas_estimadas) : 1,
     nivel_agua: pa.nivel_agua_estimado || 'patio_calle',
@@ -184,6 +187,23 @@ export default function PreAlertas() {
         tipo: 'error',
         texto: err?.message || 'No se pudo pasar la pre-alerta a triaje.',
       });
+    } finally {
+      setOcupadoId(null);
+    }
+  };
+
+  const manejarEliminar = async (pa) => {
+    const cod = pa.codigo || `PRE-${pa.id}`;
+    if (!window.confirm(`¿Eliminar definitivamente ${cod}? Esta acción no se puede deshacer.`)) return;
+    setMensaje(null);
+    setOcupadoId(pa.id);
+    try {
+      await eliminarPreAlerta(pa.id);
+      setModoAccion(null);
+      setSeleccionadaId(null);
+      setMensaje({ tipo: 'ok', texto: `${cod} eliminada definitivamente.` });
+    } catch (err) {
+      setMensaje({ tipo: 'error', texto: err?.message || 'No se pudo eliminar la pre-alerta.' });
     } finally {
       setOcupadoId(null);
     }
@@ -427,6 +447,16 @@ export default function PreAlertas() {
                       >
                         Descartar
                       </button>
+                      {seleccionada.estado !== 'confirmada' && (
+                        <button
+                          type="button"
+                          disabled={ocupadoId === seleccionada.id}
+                          onClick={() => manejarEliminar(seleccionada)}
+                          className="min-h-[38px] rounded-xl bg-slate-800 px-3.5 text-xs font-extrabold text-white hover:bg-black disabled:opacity-50"
+                        >
+                          🗑 Eliminar
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -460,6 +490,34 @@ export default function PreAlertas() {
                           : 'No indicada'}
                       </span>
                     </div>
+                  </div>
+
+                  <div className="grid gap-3 rounded-xl bg-slate-50 p-4 text-sm sm:grid-cols-2">
+                    {[
+                      ['Nombres', seleccionada.nombres],
+                      ['Cédula', seleccionada.cedula],
+                      ['Tipo de lugar', TIPO_INMUEBLE[seleccionada.tipo_inmueble] || seleccionada.tipo_inmueble],
+                      [
+                        'Estado de vivienda',
+                        seleccionada.estado_vivienda_estimado
+                          ? ETIQUETA_VIVIENDA[seleccionada.estado_vivienda_estimado] || seleccionada.estado_vivienda_estimado
+                          : null,
+                      ],
+                      ['Mascotas', seleccionada.tiene_mascotas == null ? null : seleccionada.tiene_mascotas ? 'Sí' : 'No'],
+                      [
+                        'Grupos vulnerables',
+                        Array.isArray(seleccionada.vulnerables_estimados) && seleccionada.vulnerables_estimados.length
+                          ? seleccionada.vulnerables_estimados.map((v) => ETIQUETA_VULNERABLE[v] || v).join(', ')
+                          : seleccionada.tiene_vulnerables
+                            ? 'Sí'
+                            : 'No',
+                      ],
+                    ].map(([etq, val]) => (
+                      <div key={etq}>
+                        <span className="block text-xs font-bold uppercase text-slate-500">{etq}</span>
+                        <span className="font-semibold text-slate-800">{val || 'No indicado'}</span>
+                      </div>
+                    ))}
                   </div>
 
                   {seleccionada.personas_atrapadas && (
