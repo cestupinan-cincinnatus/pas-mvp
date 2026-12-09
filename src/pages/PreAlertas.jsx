@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { supabase } from '../lib/supabase.js';
 import { Link } from 'react-router-dom';
 import { useAuth, ETIQUETA_ROL } from '../lib/auth.js';
 import {
@@ -17,6 +18,77 @@ import {
 import { META_PRIORIDAD } from '../lib/prioridad.js';
 import { CANTONES_LISTA } from '../lib/cantones.js';
 import { LogoPAS, NombrePAS } from '../components/Marca.jsx';
+
+// Modal que descarga la evidencia con la sesión del usuario (el servidor la sirve desde Telegram)
+function ModalEvidencia({ pa, onCerrar }) {
+  const [estado, setEstado] = useState({ cargando: true, url: null, tipo: null, error: null });
+
+  useEffect(() => {
+    let url = null;
+    let cancelado = false;
+    (async () => {
+      try {
+        const { data } = await supabase.auth.getSession();
+        const token = data?.session?.access_token;
+        if (!token) throw new Error('Sin sesión activa.');
+        const res = await fetch(`/api/telegram/evidencia?id=${encodeURIComponent(pa.id)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) {
+          const j = await res.json().catch(() => null);
+          throw new Error(j?.error || `Error ${res.status}`);
+        }
+        const blob = await res.blob();
+        url = URL.createObjectURL(blob);
+        if (!cancelado) setEstado({ cargando: false, url, tipo: blob.type.startsWith('video/') ? 'video' : 'foto', error: null });
+      } catch (err) {
+        if (!cancelado) setEstado({ cargando: false, url: null, tipo: null, error: err?.message || 'No se pudo cargar la evidencia.' });
+      }
+    })();
+    return () => {
+      cancelado = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [pa.id]);
+
+  useEffect(() => {
+    const onKey = (e) => e.key === 'Escape' && onCerrar();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onCerrar]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+      onClick={onCerrar}
+      role="dialog"
+      aria-modal="true"
+    >
+      <div className="w-full max-w-3xl rounded-2xl bg-white p-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <h3 className="text-sm font-black text-pizarra">Evidencia · {pa.codigo || `PRE-${pa.id}`}</h3>
+          <button
+            type="button"
+            onClick={onCerrar}
+            className="rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-extrabold text-slate-700 hover:bg-slate-200"
+          >
+            Cerrar ✕
+          </button>
+        </div>
+        <div className="flex min-h-[200px] items-center justify-center rounded-xl bg-slate-100">
+          {estado.cargando && <p className="text-sm font-bold text-slate-600">Cargando evidencia…</p>}
+          {estado.error && <p className="p-4 text-sm font-bold text-red-700">{estado.error}</p>}
+          {estado.url && estado.tipo === 'foto' && (
+            <img src={estado.url} alt="Evidencia" className="max-h-[70vh] w-full rounded-xl object-contain" />
+          )}
+          {estado.url && estado.tipo === 'video' && (
+            <video src={estado.url} controls playsInline className="max-h-[70vh] w-full rounded-xl bg-black" />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 const VULNERABLES_OPCIONES = ['mayores', 'ninos', 'discapacidad', 'embarazadas'];
 
@@ -50,6 +122,7 @@ export default function PreAlertas() {
 
   const [ocupadoId, setOcupadoId] = useState(null);
   const [mensaje, setMensaje] = useState(null);
+  const [evidenciaDe, setEvidenciaDe] = useState(null);
 
   const listaFiltrada = preAlertas.filter((pa) =>
     filtroEstado === 'todas' ? true : pa.estado === filtroEstado
@@ -404,16 +477,20 @@ export default function PreAlertas() {
                     </div>
                   )}
 
-                  {seleccionada.foto_url && (
-                    <div>
-                      <h3 className="text-xs font-bold uppercase text-slate-500">Fotografía adjunta</h3>
-                      <img
-                        src={seleccionada.foto_url}
-                        alt={`Evidencia de ${seleccionada.codigo || seleccionada.id}`}
-                        className="mt-1.5 max-h-72 w-full rounded-xl object-cover ring-1 ring-slate-200"
-                      />
-                    </div>
-                  )}
+                  <div>
+                    <h3 className="text-xs font-bold uppercase text-slate-500">Evidencia</h3>
+                    {seleccionada.photo_file_id || seleccionada.video_file_id || !('photo_file_id' in seleccionada) ? (
+                      <button
+                        type="button"
+                        onClick={() => setEvidenciaDe(seleccionada)}
+                        className="mt-1.5 inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-purple-50 px-3.5 text-sm font-extrabold text-purple-800 ring-1 ring-purple-200 hover:bg-purple-100"
+                      >
+                        {seleccionada.video_file_id ? '🎥 Ver video de evidencia' : '📷 Ver evidencia'}
+                      </button>
+                    ) : (
+                      <p className="mt-1 text-sm text-slate-600">Sin evidencia adjunta.</p>
+                    )}
+                  </div>
 
                   {modoAccion === 'descartar' && (
                     <form
@@ -642,6 +719,8 @@ export default function PreAlertas() {
           </div>
         )}
       </main>
+
+      {evidenciaDe && <ModalEvidencia pa={evidenciaDe} onCerrar={() => setEvidenciaDe(null)} />}
     </div>
   );
 }
