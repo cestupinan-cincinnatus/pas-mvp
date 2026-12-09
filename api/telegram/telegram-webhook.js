@@ -431,7 +431,7 @@ function mensajeValidacionCampo(d) {
 
     case 'foto':
       return [
-        '🔎 <b>Confirmación de fotografía</b>',
+        '🔎 <b>Confirmación de video o fotografía</b>',
         pend.video_file_id ? 'Se recibió el video de evidencia.' : 'Se recibió la foto de evidencia.',
         '',
         '¿Es correcta esta información?',
