@@ -38,6 +38,7 @@ const INICIAL = {
   estadoVivienda: 'sin_dano',
   personasAtrapadas: false,
   vulnerables: [],
+  observaciones: '',
 };
 
 function Opcion({ activo, onClick, titulo, sub, color = '#0284C7' }) {
@@ -78,6 +79,7 @@ export default function Reportar() {
           estadoVivienda: reporteEdicion.estadoVivienda || 'sin_dano',
           personasAtrapadas: reporteEdicion.personasAtrapadas === true,
           vulnerables: reporteEdicion.vulnerables || [],
+          observaciones: reporteEdicion.observaciones || '',
         }
       : INICIAL
   );
@@ -197,6 +199,7 @@ export default function Reportar() {
       estadoVivienda: f.estadoVivienda,
       personasAtrapadas: f.personasAtrapadas,
       vulnerables: f.vulnerables,
+      observaciones: f.observaciones.trim().slice(0, 500),
     };
 
     setEnviando(true);
@@ -589,6 +592,23 @@ export default function Reportar() {
                 </label>
               ))}
             </div>
+          </div>
+
+          <div>
+            <label htmlFor="observaciones" className="etiqueta">
+              Observaciones <span className="text-sm font-semibold text-slate-500">(opcional)</span>
+            </label>
+            <textarea
+              id="observaciones"
+              rows={3}
+              maxLength={500}
+              className="campo"
+              placeholder="Resume lo más importante: accesos, riesgos, necesidades urgentes…"
+              value={f.observaciones}
+              disabled={bloqueadoPorCupo}
+              onChange={(e) => set('observaciones', e.target.value)}
+            />
+            <p className="mt-1 text-right text-xs text-slate-500">{f.observaciones.length}/500</p>
           </div>
         </section>
 
