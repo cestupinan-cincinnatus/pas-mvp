@@ -13,6 +13,7 @@ import Admin from './pages/Admin.jsx';
 import SolicitudesEdicion from './pages/SolicitudesEdicion.jsx';
 import EmitirReportePreAlerta from './pages/EmitirReportePreAlerta.jsx';
 import Seguimiento from './pages/Seguimiento.jsx';
+import Entidades from './pages/Entidades.jsx';
 
 function SoloAdmin({ children }) {
   const { usuario, cargando } = useAuth();
@@ -58,12 +59,13 @@ export default function App() {
           <Route path="/reportar" element={<Protegida><Reportar /></Protegida>} />
           <Route path="/puntos-seguros" element={<Protegida><PuntosSeguros /></Protegida>} />
           <Route path="/pre-alertas" element={<Protegida><PreAlertas /></Protegida>} />
+          <Route path="/pre-alertas/:id/emitir" element={<Protegida><EmitirReportePreAlerta /></Protegida>} />
           <Route path="/comunidad" element={<Comunidad />} />
           <Route path="/admin" element={<SoloAdmin><Admin /></SoloAdmin>} />
           <Route path="/admin/solicitudes" element={<SoloAdmin><SolicitudesEdicion /></SoloAdmin>} />
-          <Route path="*" element={<RedirigirInicio />} />
-          <Route path="/pre-alertas/:id/emitir" element={<EmitirReportePreAlerta />} />
           <Route path="/seguimiento/:id" element={<Protegida><Seguimiento /></Protegida>} />
+          <Route path="/entidades" element={<SoloAdmin><Entidades /></SoloAdmin>} />
+          <Route path="*" element={<RedirigirInicio />} />
         </Routes>
       </HashRouter>
     </AuthProvider>
