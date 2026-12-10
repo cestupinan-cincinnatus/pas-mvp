@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase.js';
-import { Link } from 'react-router-dom';
 import { useAuth, ETIQUETA_ROL } from '../lib/auth.js';
 import {
   descartarPreAlerta,
@@ -89,7 +88,15 @@ function ModalEvidencia({ pa, onCerrar }) {
   );
 }
 
-const TIPO_INMUEBLE = { inm_casa: 'Casa', inm_departamento: 'Departamento', inm_edificio: 'Edificio', inm_otro: 'Otro / vía pública' };
+const TIPO_INMUEBLE = {
+  inm_casa: 'Casa',
+  inm_departamento: 'Departamento',
+  inm_edificio: 'Edificio',
+  inm_otro: 'Otro / vía pública',
+};
+
+const formatoHora = (iso) =>
+  iso ? new Date(iso).toLocaleString('es-EC', { dateStyle: 'short', timeStyle: 'short' }) : '';
 
 export default function PreAlertas() {
   const { usuario } = useAuth();
@@ -139,13 +146,19 @@ export default function PreAlertas() {
   };
 
   const abrirConfirmacion = (pa) => {
+    if (pa.estado !== 'en_triaje') {
+      setMensaje({
+        tipo: 'error',
+        texto: 'Primero inicia la verificación (llamada o ubicación) antes de emitir el reporte oficial.',
+      });
+      return;
+    }
     navigate(`/pre-alertas/${pa.id}/emitir`);
   };
 
   const abrirDescarte = (pa) => {
     setSeleccionadaId(pa.id);
     setModoAccion('descartar');
-    setFormConfirmacion(null);
     setMotivoDescarte('');
     setMensaje(null);
   };
@@ -154,15 +167,15 @@ export default function PreAlertas() {
     setMensaje(null);
     setOcupadoId(pa.id);
     try {
-      await pasarPreAlertaATriaje(pa.id);
+      await pasarPreAlertaATriaje(pa.id, usuario);
       setMensaje({
         tipo: 'ok',
-        texto: `${pa.codigo || `PRE-${pa.id}`} pasó a estado En triaje.`,
+        texto: `${pa.codigo || `PRE-${pa.id}`} asignada a ${usuario?.nombre || 'ti'} para verificación (llamada / ubicación).`,
       });
     } catch (err) {
       setMensaje({
         tipo: 'error',
-        texto: err?.message || 'No se pudo pasar la pre-alerta a triaje.',
+        texto: err?.message || 'No se pudo iniciar la verificación de la pre-alerta.',
       });
     } finally {
       setOcupadoId(null);
@@ -192,7 +205,7 @@ export default function PreAlertas() {
     setMensaje(null);
     setOcupadoId(seleccionada.id);
     try {
-      await descartarPreAlerta(seleccionada.id, motivoDescarte);
+      await descartarPreAlerta(seleccionada.id, motivoDescarte, usuario);
       setModoAccion(null);
       setMotivoDescarte('');
       setMensaje({
@@ -209,7 +222,16 @@ export default function PreAlertas() {
     }
   };
 
+  const nombreVerificador = (pa) => {
+    if (!pa.revisado_por) return null;
+    if (usuario?.id && pa.revisado_por === usuario.id) return usuario.nombre || 'Ti';
+    return pa.revisor_nombre || 'Otro operador';
+  };
 
+  const esOtroOperador =
+    seleccionada?.estado === 'en_triaje' &&
+    Boolean(seleccionada?.revisado_por) &&
+    seleccionada.revisado_por !== usuario?.id;
 
   return (
     <div className="min-h-dvh bg-humo text-pizarra">
@@ -246,7 +268,7 @@ export default function PreAlertas() {
           <div>
             <h1 className="text-xl font-black">Pre-alertas ciudadanas (Telegram)</h1>
             <p className="text-sm text-slate-600">
-              No son alertas confirmadas ni disparan despacho automático. Revísalas, pásalas a triaje, descártalas o conviértelas en reporte oficial.
+              Flujo secuencial: <b>1. Iniciar verificación</b> (llamada / ubicación) → <b>2. Emitir reporte oficial</b> o <b>Descartar</b> falsos positivos.
             </p>
           </div>
 
@@ -257,7 +279,7 @@ export default function PreAlertas() {
                 'pendiente_revision',
                 `Pendientes (${preAlertas.filter((p) => p.estado === 'pendiente_revision').length})`,
               ],
-              ['en_triaje', `En triaje (${preAlertas.filter((p) => p.estado === 'en_triaje').length})`],
+              ['en_triaje', `En verificación (${preAlertas.filter((p) => p.estado === 'en_triaje').length})`],
             ].map(([clave, etiqueta]) => (
               <button
                 key={clave}
@@ -296,6 +318,7 @@ export default function PreAlertas() {
             <section className="space-y-2.5 lg:col-span-5">
               {listaFiltrada.map((pa) => {
                 const activa = seleccionada?.id === pa.id;
+                const verificador = nombreVerificador(pa);
                 return (
                   <button
                     key={pa.id}
@@ -308,13 +331,23 @@ export default function PreAlertas() {
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="rounded-full bg-purple-700 px-2.5 py-0.5 text-[11px] font-extrabold text-white">
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold text-white ${
+                          pa.estado === 'en_triaje' ? 'bg-sky-700' : 'bg-purple-700'
+                        }`}
+                      >
                         {ETIQUETA_ESTADO_PRE_ALERTA[pa.estado] || pa.estado}
                       </span>
                       <span className="text-xs font-black text-slate-700">
                         {pa.codigo || `PRE-${pa.id}`}
                       </span>
                     </div>
+
+                    {pa.estado === 'en_triaje' && verificador && (
+                      <div className="mt-1.5 rounded-lg bg-sky-100/80 px-2 py-1 text-[11px] font-bold text-sky-900">
+                        En verificación por: {verificador}
+                      </div>
+                    )}
 
                     <div className="mt-2 text-base font-black text-pizarra">
                       {pa.canton} · {pa.sector}
@@ -345,7 +378,11 @@ export default function PreAlertas() {
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-full bg-purple-700 px-3 py-1 text-xs font-extrabold text-white">
+                        <span
+                          className={`rounded-full px-3 py-1 text-xs font-extrabold text-white ${
+                            seleccionada.estado === 'en_triaje' ? 'bg-sky-700' : 'bg-purple-700'
+                          }`}
+                        >
                           {ETIQUETA_ESTADO_PRE_ALERTA[seleccionada.estado] || seleccionada.estado}
                         </span>
                         <span className="text-sm font-black text-slate-800">
@@ -371,17 +408,21 @@ export default function PreAlertas() {
                           onClick={() => manejarPasarATriaje(seleccionada)}
                           className="min-h-[38px] rounded-xl bg-sky-600 px-3.5 text-xs font-extrabold text-white hover:bg-sky-700 disabled:opacity-50"
                         >
-                          {ocupadoId === seleccionada.id ? 'Guardando…' : 'Pasar a triaje'}
+                          {ocupadoId === seleccionada.id ? 'Asignando…' : '1. Iniciar verificación'}
                         </button>
                       )}
-                      <button
-                        type="button"
-                        disabled={ocupadoId === seleccionada.id}
-                        onClick={() => abrirConfirmacion(seleccionada)}
-                        className="min-h-[38px] rounded-xl bg-emerald-600 px-3.5 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
-                      >
-                        Confirmar → Reporte oficial
-                      </button>
+
+                      {seleccionada.estado === 'en_triaje' && (
+                        <button
+                          type="button"
+                          disabled={ocupadoId === seleccionada.id}
+                          onClick={() => abrirConfirmacion(seleccionada)}
+                          className="min-h-[38px] rounded-xl bg-emerald-600 px-3.5 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        >
+                          2. Emitir reporte oficial →
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         disabled={ocupadoId === seleccionada.id}
@@ -390,6 +431,7 @@ export default function PreAlertas() {
                       >
                         Descartar
                       </button>
+
                       {seleccionada.estado !== 'confirmada' && (
                         <button
                           type="button"
@@ -402,6 +444,31 @@ export default function PreAlertas() {
                       )}
                     </div>
                   </div>
+
+                  {seleccionada.estado === 'pendiente_revision' && (
+                    <div className="rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-900 ring-1 ring-amber-200">
+                      <b>Paso 1 pendiente:</b> Pulsa <b>«1. Iniciar verificación»</b> para asignarte este caso mientras contactas al reportante o validas la ubicación. Luego se habilitará la emisión del reporte oficial.
+                    </div>
+                  )}
+
+                  {seleccionada.estado === 'en_triaje' && (
+                    <div
+                      className={`rounded-xl p-3 text-xs font-semibold ring-1 ${
+                        esOtroOperador
+                          ? 'bg-amber-50 text-amber-900 ring-amber-200'
+                          : 'bg-sky-50 text-sky-900 ring-sky-200'
+                      }`}
+                    >
+                      <b>En verificación:</b>{' '}
+                      {nombreVerificador(seleccionada)
+                        ? `revisando por ${nombreVerificador(seleccionada)}`
+                        : 'verificación iniciada'}
+                      {seleccionada.revisado_en ? ` (${formatoHora(seleccionada.revisado_en)})` : ''}.
+                      {esOtroOperador
+                        ? ' Coordina con tu compañero antes de emitir o descartar para no duplicar gestiones.'
+                        : ' Verifica contacto, ubicación y evidencia; cuando esté validado, pulsa «2. Emitir reporte oficial →».'}
+                    </div>
+                  )}
 
                   <div className="grid gap-3 rounded-xl bg-slate-50 p-4 text-sm sm:grid-cols-2">
                     <div>
@@ -530,7 +597,6 @@ export default function PreAlertas() {
                       </div>
                     </form>
                   )}
-
                 </article>
               )}
             </section>
