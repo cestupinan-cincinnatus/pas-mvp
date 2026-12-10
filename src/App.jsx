@@ -11,6 +11,8 @@ import Comunidad from './pages/Comunidad.jsx';
 import Restablecer from './pages/Restablecer.jsx';
 import Admin from './pages/Admin.jsx';
 import SolicitudesEdicion from './pages/SolicitudesEdicion.jsx';
+import EmitirReportePreAlerta from './pages/EmitirReportePreAlerta.jsx';
+
 
 function SoloAdmin({ children }) {
   const { usuario, cargando } = useAuth();
@@ -60,6 +62,7 @@ export default function App() {
           <Route path="/admin" element={<SoloAdmin><Admin /></SoloAdmin>} />
           <Route path="/admin/solicitudes" element={<SoloAdmin><SolicitudesEdicion /></SoloAdmin>} />
           <Route path="*" element={<RedirigirInicio />} />
+          <Route path="/pre-alertas/:id/emitir" element={<EmitirReportePreAlerta />} />
         </Routes>
       </HashRouter>
     </AuthProvider>
