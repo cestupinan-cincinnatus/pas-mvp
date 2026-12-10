@@ -145,12 +145,20 @@ export default function Dashboard() {
               </span>
 
               {esAdmin && (
-                <Link
-                  to="/admin"
-                  className="inline-flex min-h-[36px] items-center rounded-xl bg-pizarra-700 px-3 text-xs font-bold hover:bg-pizarra-600 sm:text-sm"
-                >
-                  ⚙ Administración
-                </Link>
+                <>
+                  <Link
+                    to="/entidades"
+                    className="inline-flex min-h-[36px] items-center rounded-xl bg-pizarra-700 px-3 text-xs font-bold hover:bg-pizarra-600 sm:text-sm"
+                  >
+                    🏢 Entidades
+                  </Link>
+                  <Link
+                    to="/admin"
+                    className="inline-flex min-h-[36px] items-center rounded-xl bg-pizarra-700 px-3 text-xs font-bold hover:bg-pizarra-600 sm:text-sm"
+                  >
+                    ⚙ Administración
+                  </Link>
+                </>
               )}
 
               <button
