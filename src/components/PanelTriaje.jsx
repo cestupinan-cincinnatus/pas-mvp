@@ -292,6 +292,15 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
                   ✎ Editar
                 </button>
 
+                <button
+                  type="button"
+                  onClick={() => nav(`/seguimiento/${r.id}`)}
+                  disabled={r.pendienteCreacion}
+                  className="min-h-[42px] rounded-lg bg-white/10 px-3 text-xs font-extrabold text-humo hover:bg-white/20 disabled:opacity-50"
+                >
+                  🤝 Seguimiento
+                </button>
+
                 {acc && puedeAvanzar ? (
                   <button
                     type="button"
