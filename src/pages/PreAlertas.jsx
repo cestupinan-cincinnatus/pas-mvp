@@ -7,6 +7,7 @@ import {
   eliminarPreAlerta,
   ETIQUETA_ESTADO_PRE_ALERTA,
   pasarPreAlertaATriaje,
+  revertirPreAlertaAPendiente,
   usePreAlertas,
 } from '../lib/preAlertas.js';
 import {
@@ -319,6 +320,27 @@ export default function PreAlertas() {
     }
   };
 
+  const manejarRevertirAPendiente = async (pa) => {
+    if (pa.estado !== 'descartada') return;
+    const cod = pa.codigo || `PRE-${pa.id}`;
+    setMensaje(null);
+    setOcupadoId(pa.id);
+    try {
+      await revertirPreAlertaAPendiente(pa.id);
+      setMensaje({
+        tipo: 'ok',
+        texto: `${cod} revertida y enviada nuevamente a Pendientes de revisión.`,
+      });
+    } catch (err) {
+      setMensaje({
+        tipo: 'error',
+        texto: err?.message || 'No se pudo revertir la pre-alerta a pendientes.',
+      });
+    } finally {
+      setOcupadoId(null);
+    }
+  };
+
   const manejarEliminar = async (pa) => {
     if (pa.estado !== 'descartada') {
       setMensaje({
@@ -379,6 +401,7 @@ export default function PreAlertas() {
   const badgeEstado = (estado) => {
     if (estado === 'en_triaje') return 'bg-sky-700 text-white';
     if (estado === 'descartada') return 'bg-rose-700 text-white';
+    if (estado === 'confirmada') return 'bg-emerald-700 text-white';
     return 'bg-purple-700 text-white';
   };
 
@@ -422,7 +445,7 @@ export default function PreAlertas() {
             </h1>
             <p className="text-xs leading-relaxed text-slate-600 sm:text-sm">
               Flujo secuencial: <b>1. Iniciar verificación</b> → <b>2. Emitir reporte oficial</b> o{' '}
-              <b>Descartar</b>. El borrado definitivo solo aplica en <b>Descartadas</b>.
+              <b>Descartar</b>. En <b>Descartadas</b> puedes <b>revertir a pendientes</b> o <b>eliminar</b>.
             </p>
           </div>
 
@@ -672,14 +695,25 @@ export default function PreAlertas() {
                       )}
 
                       {seleccionada.estado === 'descartada' && (
-                        <button
-                          type="button"
-                          disabled={ocupadoId === seleccionada.id}
-                          onClick={() => manejarEliminar(seleccionada)}
-                          className="min-h-[38px] flex-1 rounded-xl bg-slate-800 px-3.5 text-xs font-extrabold text-white hover:bg-black disabled:opacity-50 sm:flex-none"
-                        >
-                          🗑 Eliminar
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            disabled={ocupadoId === seleccionada.id}
+                            onClick={() => manejarRevertirAPendiente(seleccionada)}
+                            className="min-h-[38px] flex-1 rounded-xl bg-purple-50 px-3.5 text-xs font-extrabold text-purple-800 ring-1 ring-purple-200 hover:bg-purple-100 disabled:opacity-50 sm:flex-none"
+                          >
+                            {ocupadoId === seleccionada.id ? 'Revirtiendo…' : '↩ Revertir a pendientes'}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={ocupadoId === seleccionada.id}
+                            onClick={() => manejarEliminar(seleccionada)}
+                            className="min-h-[38px] flex-1 rounded-xl bg-slate-800 px-3.5 text-xs font-extrabold text-white hover:bg-black disabled:opacity-50 sm:flex-none"
+                          >
+                            🗑 Eliminar
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -719,7 +753,7 @@ export default function PreAlertas() {
                         ? ` · Revisada por ${nombreVerificador(seleccionada)}`
                         : ''}
                       {seleccionada.revisado_en ? ` (${formatoHora(seleccionada.revisado_en)})` : ''}.
-                      {' '}Ya puedes eliminarla definitivamente si no necesitas conservar el registro.
+                      {' '}Puedes <b>revertirla a pendientes</b> si fue un descarte por error, o <b>eliminarla definitivamente</b>.
                     </div>
                   )}
 
