@@ -27,6 +27,13 @@ const FILTROS_SEMAFORO = [
   ['verde', 'Verde'],
 ];
 
+const MOTIVOS_RAPIDOS = [
+  'Ayuda entregada',
+  'Sin necesidad de asistencia',
+  'Derivado a otra institución',
+  'Falsa alarma / duplicado',
+];
+
 const ACCION = {
   pendiente: { texto: 'Iniciar atención →', clase: 'bg-critico text-white' },
   en_atencion: { texto: 'Marcar atendido ✓', clase: 'bg-urgente text-white' },
@@ -48,6 +55,9 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
   const [filtroParroquia, setFiltroParroquia] = useState('todas');
   const [busqueda, setBusqueda] = useState('');
   const [aviso, setAviso] = useState('');
+  const [cerrando, setCerrando] = useState(null); // reporte que se va a cerrar
+  const [motivo, setMotivo] = useState('');
+  const [guardando, setGuardando] = useState(false);
 
   const opcionesCanton = useMemo(() => {
     const mapa = new Map(CANTONES_OPCIONES.map((c) => [c.nombre, c]));
@@ -84,8 +94,28 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
 
   const alAvanzar = async (r) => {
     setAviso('');
+    // Cerrar el caso exige un motivo: se pide en un cuadro antes de enviar.
+    if (siguienteEstado(usuario?.rol, r.estado) === 'atendido') {
+      setMotivo('');
+      setCerrando(r);
+      return;
+    }
     const res = await avanzarEstado(usuario, r);
     if (!res?.ok && res?.error) setAviso(res.error);
+  };
+
+  const confirmarCierre = async (e) => {
+    e.preventDefault();
+    if (!cerrando || guardando) return;
+    setGuardando(true);
+    try {
+      const res = await avanzarEstado(usuario, cerrando, motivo);
+      if (!res?.ok) setAviso(res?.error || 'No se pudo cerrar el reporte.');
+      setCerrando(null);
+      setMotivo('');
+    } finally {
+      setGuardando(false);
+    }
   };
 
   const abrirEdicion = (r) => {
@@ -246,6 +276,11 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
                     </span>
                   )}
                 </div>
+                {atendido && r.motivoCierre && (
+                  <div className="mt-1.5 rounded bg-pizarra px-2 py-1 text-xs text-slate-300">
+                    <b>Cierre:</b> {r.motivoCierre}
+                  </div>
+                )}
               </button>
 
               <div className="flex flex-wrap gap-2 px-3 pb-3">
@@ -285,6 +320,69 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
           );
         })}
       </ul>
+
+      {cerrando && (
+        <div
+          className="fixed inset-0 z-[1300] flex items-end justify-center bg-black/70 p-3 sm:items-center"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => !guardando && setCerrando(null)}
+        >
+          <form
+            onSubmit={confirmarCierre}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-3 rounded-2xl bg-white p-4 text-pizarra shadow-xl"
+          >
+            <h3 className="text-lg font-black">Cerrar {etiquetaReporte(cerrando)}</h3>
+            <p className="text-sm text-slate-600">
+              Indica por qué se marca como atendido. Solo un administrador podrá reabrirlo.
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {MOTIVOS_RAPIDOS.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setMotivo(m)}
+                  className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-200"
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+            <div>
+              <textarea
+                required
+                autoFocus
+                rows={3}
+                minLength={3}
+                maxLength={500}
+                value={motivo}
+                onChange={(e) => setMotivo(e.target.value)}
+                placeholder="Motivo de cierre (obligatorio)"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+              <p className="text-right text-xs text-slate-500">{motivo.length}/500</p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={guardando}
+                onClick={() => setCerrando(null)}
+                className="rounded-xl bg-slate-100 px-4 py-2.5 text-sm font-bold text-slate-700"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={guardando || motivo.trim().length < 3}
+                className="rounded-xl bg-urgente px-4 py-2.5 text-sm font-extrabold text-white disabled:opacity-50"
+              >
+                {guardando ? 'Cerrando…' : 'Marcar atendido ✓'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
