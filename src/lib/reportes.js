@@ -25,6 +25,7 @@ const CAMPOS = {
   estadoVivienda: 'estado_vivienda',
   personasAtrapadas: 'personas_atrapadas',
   vulnerables: 'vulnerables',
+  observaciones: 'observaciones',
 };
 const ORDEN_VULNERABLES = ['mayores', 'ninos', 'discapacidad', 'embarazadas'];
 
@@ -78,6 +79,7 @@ export function normalizarDatos(d) {
     estadoVivienda: d.estadoVivienda,
     personasAtrapadas: d.personasAtrapadas === true,
     vulnerables: normalizarVulnerables(d.vulnerables),
+    observaciones: String(d.observaciones ?? '').trim().slice(0, 500) || null,
   };
 }
 
@@ -117,6 +119,7 @@ function desdeFila(f) {
     estadoVivienda: f.estado_vivienda,
     personasAtrapadas: f.personas_atrapadas === true,
     vulnerables: f.vulnerables || [],
+    observaciones: f.observaciones ?? null,
     prioridad: f.prioridad,
     estado: f.estado,
     fotoUrl: f.foto_url,
@@ -128,6 +131,10 @@ function desdeFila(f) {
     solicitudEdicion: f.solicitud_edicion,
     solicitudMotivo: f.solicitud_motivo,
     solicitudEn: f.solicitud_en,
+    enAtencionEn: f.en_atencion_en ?? null,
+    motivoCierre: f.motivo_cierre ?? null,
+    cerradoEn: f.cerrado_en ?? null,
+    cerradoPor: f.cerrado_por ?? null,
     idCliente: f.id_cliente,
     sincronizado: true,
   };
@@ -441,13 +448,21 @@ export async function editarReporte(usuario, reporte, cambios) {
 export const SIGUIENTE_ESTADO = { pendiente: 'en_atencion', en_atencion: 'atendido', atendido: 'pendiente' };
 export const siguienteEstado = (rol, estado) => (estado === 'atendido' && rol !== 'admin' ? null : SIGUIENTE_ESTADO[estado] || null);
 
-/** Cambia el estado de seguimiento (no gasta ediciones). Requiere señal. */
-export async function avanzarEstado(usuario, reporte) {
+/** Cambia el estado de seguimiento (no gasta ediciones). Requiere señal. Para cerrar (atendido) exige motivoCierre. */
+export async function avanzarEstado(usuario, reporte, motivoCierre = '') {
   if (reporte.pendienteCreacion) return { ok: false, error: 'Este caso aún no se ha sincronizado.' };
   const siguiente = siguienteEstado(usuario?.rol, reporte.estado);
   if (!siguiente) return { ok: false, error: 'Solo un administrador puede reabrir un caso atendido.' };
   if (sinRed()) return { ok: false, error: MSG_SIN_RED };
-  const { data, error, status } = await supabase.from('reportes').update({ estado: siguiente }).eq('id', reporte.id).select().single();
+  const cambio = { estado: siguiente };
+  if (siguiente === 'atendido') {
+    const motivo = String(motivoCierre || '').trim();
+    if (motivo.length < 3 || motivo.length > 500) {
+      return { ok: false, error: 'Indica el motivo de cierre (3 a 500 caracteres).' };
+    }
+    cambio.motivo_cierre = motivo;
+  }
+  const { data, error, status } = await supabase.from('reportes').update(cambio).eq('id', reporte.id).select().single();
   if (error) return { ok: false, error: mensajeError(error, status) };
   reemplazar(data);
   return { ok: true };
