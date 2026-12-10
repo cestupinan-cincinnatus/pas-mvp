@@ -129,7 +129,6 @@ export async function confirmarPreAlertaComoReporte(preAlerta, datosTriaje, usua
     estado: 'pendiente',
     // La evidencia de Telegram se queda en pre_alertas (se enlaza por reporte_id); no se copia al bucket.
     foto_url: null,
-    relato: preAlerta.relato || null,
     tipo_inmueble: preAlerta.tipo_inmueble || null,
     tiene_mascotas: preAlerta.tiene_mascotas === true,
     creado_por: usuario.id,
