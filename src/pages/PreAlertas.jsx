@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase.js';
 import { Link } from 'react-router-dom';
 import { useAuth, ETIQUETA_ROL } from '../lib/auth.js';
 import {
-  confirmarPreAlertaComoReporte,
   descartarPreAlerta,
   eliminarPreAlerta,
   ETIQUETA_ESTADO_PRE_ALERTA,
@@ -14,10 +14,8 @@ import {
   ETIQUETA_AGUA,
   ETIQUETA_VIVIENDA,
   ETIQUETA_VULNERABLE,
-  recargar,
 } from '../lib/reportes.js';
 import { META_PRIORIDAD } from '../lib/prioridad.js';
-import { CANTONES_LISTA } from '../lib/cantones.js';
 import { LogoPAS, NombrePAS } from '../components/Marca.jsx';
 
 // Modal que descarga la evidencia con la sesión del usuario (el servidor la sirve desde Telegram)
@@ -93,39 +91,28 @@ function ModalEvidencia({ pa, onCerrar }) {
 
 const TIPO_INMUEBLE = { inm_casa: 'Casa', inm_departamento: 'Departamento', inm_edificio: 'Edificio', inm_otro: 'Otro / vía pública' };
 
-const VULNERABLES_OPCIONES = ['mayores', 'ninos', 'discapacidad', 'embarazadas'];
-
-function construirFormulario(pa) {
-  return {
-    canton: pa.canton || 'Guayaquil',
-    sector: pa.sector || '',
-    lat: pa.lat ?? '',
-    lon: pa.lon ?? '',
-    contacto: pa.contacto || pa.nombres || pa.telegram_usuario || 'Vecino Telegram',
-    telefono: pa.telefono || 'Sin teléfono',
-    personas: pa.personas_estimadas && Number(pa.personas_estimadas) >= 1 ? Number(pa.personas_estimadas) : 1,
-    nivel_agua: pa.nivel_agua_estimado || 'patio_calle',
-    estado_vivienda: pa.estado_vivienda_estimado || 'sin_dano',
-    personas_atrapadas: Boolean(pa.personas_atrapadas),
-    vulnerables: Array.isArray(pa.vulnerables_estimados) ? pa.vulnerables_estimados : [],
-    prioridad: pa.prioridad_sugerida || 'amarillo',
-    foto_url: pa.foto_url || '',
-  };
-}
-
 export default function PreAlertas() {
   const { usuario } = useAuth();
   const preAlertas = usePreAlertas();
+  const navigate = useNavigate();
+  const location = useLocation();
 
   const [filtroEstado, setFiltroEstado] = useState('todas'); // todas | pendiente_revision | en_triaje
   const [seleccionadaId, setSeleccionadaId] = useState(null);
-  const [modoAccion, setModoAccion] = useState(null); // null | confirmar | descartar
-  const [formConfirmacion, setFormConfirmacion] = useState(null);
+  const [modoAccion, setModoAccion] = useState(null); // null | descartar
   const [motivoDescarte, setMotivoDescarte] = useState('');
 
   const [ocupadoId, setOcupadoId] = useState(null);
   const [mensaje, setMensaje] = useState(null);
   const [evidenciaDe, setEvidenciaDe] = useState(null);
+
+  useEffect(() => {
+    const aviso = location.state?.avisoConfirmacion;
+    if (aviso) {
+      setMensaje({ tipo: 'ok', texto: aviso });
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [location.state, location.pathname, navigate]);
 
   const listaFiltrada = preAlertas.filter((pa) =>
     filtroEstado === 'todas' ? true : pa.estado === filtroEstado
@@ -140,29 +127,19 @@ export default function PreAlertas() {
   useEffect(() => {
     if (!seleccionada) {
       setModoAccion(null);
-      setFormConfirmacion(null);
       setMotivoDescarte('');
-      return;
     }
-    if (modoAccion === 'confirmar') {
-      setFormConfirmacion(construirFormulario(seleccionada));
-    }
-  }, [seleccionada?.id, modoAccion]);
+  }, [seleccionada?.id]);
 
   const seleccionarCaso = (pa) => {
     setSeleccionadaId(pa.id);
     setModoAccion(null);
-    setFormConfirmacion(null);
     setMotivoDescarte('');
     setMensaje(null);
   };
 
   const abrirConfirmacion = (pa) => {
-    setSeleccionadaId(pa.id);
-    setModoAccion('confirmar');
-    setFormConfirmacion(construirFormulario(pa));
-    setMotivoDescarte('');
-    setMensaje(null);
+    navigate(`/pre-alertas/${pa.id}/emitir`);
   };
 
   const abrirDescarte = (pa) => {
@@ -232,41 +209,7 @@ export default function PreAlertas() {
     }
   };
 
-  const alternarVulnerable = (clave) => {
-    setFormConfirmacion((prev) => {
-      if (!prev) return prev;
-      const existe = prev.vulnerables.includes(clave);
-      return {
-        ...prev,
-        vulnerables: existe ? prev.vulnerables.filter((v) => v !== clave) : [...prev.vulnerables, clave],
-      };
-    });
-  };
 
-  const manejarConfirmar = async (e) => {
-    e.preventDefault();
-    if (!seleccionada || !formConfirmacion) return;
-    setMensaje(null);
-    setOcupadoId(seleccionada.id);
-    try {
-      const { reporte } = await confirmarPreAlertaComoReporte(seleccionada, formConfirmacion, usuario);
-      await recargar();
-      const cod = reporte?.codigo ? ` (${reporte.codigo})` : '';
-      setModoAccion(null);
-      setFormConfirmacion(null);
-      setMensaje({
-        tipo: 'ok',
-        texto: `Pre-alerta ${seleccionada.codigo || `PRE-${seleccionada.id}`} confirmada como reporte oficial${cod}.`,
-      });
-    } catch (err) {
-      setMensaje({
-        tipo: 'error',
-        texto: err?.message || 'No se pudo confirmar como reporte oficial.',
-      });
-    } finally {
-      setOcupadoId(null);
-    }
-  };
 
   return (
     <div className="min-h-dvh bg-humo text-pizarra">
@@ -588,189 +531,6 @@ export default function PreAlertas() {
                     </form>
                   )}
 
-                  {modoAccion === 'confirmar' && formConfirmacion && (
-                    <form
-                      onSubmit={manejarConfirmar}
-                      className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4"
-                    >
-                      <h3 className="text-sm font-black text-emerald-950">
-                        Validar y emitir reporte oficial en PAS
-                      </h3>
-
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700">Cantón *</label>
-                          <select
-                            value={formConfirmacion.canton}
-                            onChange={(e) =>
-                              setFormConfirmacion((f) => ({ ...f, canton: e.target.value }))
-                            }
-                            className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
-                          >
-                            {CANTONES_LISTA.map((c) => (
-                              <option key={c} value={c}>
-                                {c}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700">Sector *</label>
-                          <input
-                            required
-                            value={formConfirmacion.sector}
-                            onChange={(e) =>
-                              setFormConfirmacion((f) => ({ ...f, sector: e.target.value }))
-                            }
-                            className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700">Contacto *</label>
-                          <input
-                            required
-                            value={formConfirmacion.contacto}
-                            onChange={(e) =>
-                              setFormConfirmacion((f) => ({ ...f, contacto: e.target.value }))
-                            }
-                            className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700">Teléfono *</label>
-                          <input
-                            required
-                            value={formConfirmacion.telefono}
-                            onChange={(e) =>
-                              setFormConfirmacion((f) => ({ ...f, telefono: e.target.value }))
-                            }
-                            className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700">Personas afectadas *</label>
-                          <input
-                            required
-                            type="number"
-                            min="1"
-                            value={formConfirmacion.personas}
-                            onChange={(e) =>
-                              setFormConfirmacion((f) => ({ ...f, personas: e.target.value }))
-                            }
-                            className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700">Prioridad *</label>
-                          <select
-                            value={formConfirmacion.prioridad}
-                            onChange={(e) =>
-                              setFormConfirmacion((f) => ({ ...f, prioridad: e.target.value }))
-                            }
-                            className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
-                          >
-                            <option value="rojo">Crítico (Rojo)</option>
-                            <option value="amarillo">Urgente (Amarillo)</option>
-                            <option value="verde">Preventivo (Verde)</option>
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700">Nivel de agua *</label>
-                          <select
-                            value={formConfirmacion.nivel_agua}
-                            onChange={(e) =>
-                              setFormConfirmacion((f) => ({ ...f, nivel_agua: e.target.value }))
-                            }
-                            className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
-                          >
-                            {Object.entries(ETIQUETA_AGUA).map(([k, lbl]) => (
-                              <option key={k} value={k}>
-                                {lbl}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700">Estado de vivienda *</label>
-                          <select
-                            value={formConfirmacion.estado_vivienda}
-                            onChange={(e) =>
-                              setFormConfirmacion((f) => ({ ...f, estado_vivienda: e.target.value }))
-                            }
-                            className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
-                          >
-                            {Object.entries(ETIQUETA_VIVIENDA).map(([k, lbl]) => (
-                              <option key={k} value={k}>
-                                {lbl}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
-
-                      <label className="flex cursor-pointer items-center gap-2 text-xs font-extrabold text-red-700">
-                        <input
-                          type="checkbox"
-                          checked={formConfirmacion.personas_atrapadas}
-                          onChange={(e) =>
-                            setFormConfirmacion((f) => ({
-                              ...f,
-                              personas_atrapadas: e.target.checked,
-                            }))
-                          }
-                          className="h-4 w-4 accent-red-600"
-                        />
-                        Personas atrapadas confirmadas
-                      </label>
-
-                      <div>
-                        <span className="block text-xs font-bold text-slate-700">Grupos vulnerables</span>
-                        <div className="mt-1.5 flex flex-wrap gap-1.5">
-                          {VULNERABLES_OPCIONES.map((v) => {
-                            const activo = formConfirmacion.vulnerables.includes(v);
-                            return (
-                              <button
-                                key={v}
-                                type="button"
-                                onClick={() => alternarVulnerable(v)}
-                                className={`rounded-xl px-3 py-1.5 text-xs font-bold ${
-                                  activo
-                                    ? 'bg-cian text-white'
-                                    : 'bg-white text-slate-700 ring-1 ring-slate-300'
-                                }`}
-                              >
-                                {ETIQUETA_VULNERABLE[v]}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      <div className="flex justify-end gap-2 pt-2">
-                        <button
-                          type="button"
-                          onClick={() => setModoAccion(null)}
-                          className="rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-slate-700 ring-1 ring-slate-300"
-                        >
-                          Cancelar
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={ocupadoId === seleccionada.id}
-                          className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700"
-                        >
-                          {ocupadoId === seleccionada.id ? 'Emitiendo…' : 'Emitir reporte oficial'}
-                        </button>
-                      </div>
-                    </form>
-                  )}
                 </article>
               )}
             </section>
