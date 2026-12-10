@@ -8,16 +8,12 @@ import {
   ETIQUETA_ESTADO,
   ETIQUETA_VIVIENDA,
   ETIQUETA_VULNERABLE,
-  TIPOS_AYUDA,
-  TIPOS_ENTIDAD,
-  crearEntidad,
   etiquetaReporte,
-  listarAyudas,
-  listarEntidades,
-  registrarAyuda,
   useEstadoReportes,
   useReportes,
 } from '../lib/reportes.js';
+import { TIPOS_AYUDA, listarAyudas, registrarAyuda } from '../lib/ayudas.js';
+import { TIPOS_ENTIDAD, listarEntidades } from '../lib/entidades.js';
 
 const aInputLocal = (d) => {
   const p = (n) => String(n).padStart(2, '0');
@@ -35,7 +31,6 @@ const FORM_VACIO = () => ({
   observaciones: '',
   entregadoEn: aInputLocal(new Date()),
 });
-const ENTIDAD_VACIA = { tipo: 'juridica', nombre: '', documento: '', contacto: '' };
 
 function Dato({ etiqueta, children }) {
   return (
@@ -59,7 +54,6 @@ export default function Seguimiento() {
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
   const [f, setF] = useState(FORM_VACIO);
-  const [nuevaEntidad, setNuevaEntidad] = useState(null); // null = cerrado
   const [guardando, setGuardando] = useState(false);
 
   const idReporte = reporte?.id;
@@ -86,28 +80,16 @@ export default function Seguimiento() {
 
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
 
-  const guardarEntidad = async () => {
-    if (guardando) return;
-    setGuardando(true);
-    setError('');
-    const r = await crearEntidad(nuevaEntidad);
-    setGuardando(false);
-    if (!r.ok) {
-      setError(r.error);
-      return;
-    }
-    setEntidades((l) => [...l, r.entidad].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')));
-    set('entidadId', String(r.entidad.id));
-    setNuevaEntidad(null);
-  };
-
   const guardar = async (e) => {
     e.preventDefault();
     if (guardando || !reporte) return;
     setGuardando(true);
     setError('');
     setOk('');
-    const r = await registrarAyuda(reporte, { ...f, entidadId: f.entidadId ? Number(f.entidadId) : null });
+    const r = await registrarAyuda(reporte, {
+      ...f,
+      entidadId: f.entidadId ? Number(f.entidadId) : null,
+    });
     setGuardando(false);
     if (!r.ok) {
       setError(r.error);
@@ -319,70 +301,36 @@ export default function Seguimiento() {
                 </div>
 
                 <div>
-                  <label htmlFor="sg-entidad" className="etiqueta">Quién prestó la ayuda *</label>
-                  <div className="flex gap-2">
-                    <select id="sg-entidad" className="campo" value={f.entidadId} onChange={(e) => set('entidadId', e.target.value)}>
-                      <option value="">Selecciona…</option>
-                      {entidades.map((en) => (
-                        <option key={en.id} value={en.id}>
-                          {en.nombre} ({en.tipo === 'juridica' ? 'jurídica' : 'natural'})
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => setNuevaEntidad(nuevaEntidad ? null : { ...ENTIDAD_VACIA })}
-                      className="btn-claro !min-h-[48px] shrink-0 !px-3 !text-sm"
-                    >
-                      {nuevaEntidad ? 'Cancelar' : '＋ Nueva'}
-                    </button>
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="sg-entidad" className="etiqueta !mb-0">Quién prestó la ayuda *</label>
+                    {usuario?.rol === 'admin' && (
+                      <Link to="/entidades" className="text-xs font-extrabold text-sky-700 hover:underline">
+                        Gestionar entidades →
+                      </Link>
+                    )}
                   </div>
+                  <select
+                    id="sg-entidad"
+                    className="campo mt-1"
+                    value={f.entidadId}
+                    onChange={(e) => set('entidadId', e.target.value)}
+                  >
+                    <option value="">Selecciona…</option>
+                    {entidades.map((en) => (
+                      <option key={en.id} value={en.id}>
+                        {en.nombre} ({en.tipo === 'juridica' ? 'jurídica' : 'natural'})
+                      </option>
+                    ))}
+                  </select>
+                  {entidades.length === 0 && !cargando && (
+                    <p className="mt-1 text-xs text-amber-800">
+                      No hay entidades registradas aún.{' '}
+                      {usuario?.rol === 'admin'
+                        ? 'Regístralas en Entidades antes de cargar entregas.'
+                        : 'Solicita a un administrador que registre la entidad cooperante.'}
+                    </p>
+                  )}
                 </div>
-
-                {nuevaEntidad && (
-                  <div className="space-y-2 rounded-xl border border-slate-300 bg-slate-50 p-3">
-                    <select
-                      className="campo"
-                      value={nuevaEntidad.tipo}
-                      onChange={(e) => setNuevaEntidad({ ...nuevaEntidad, tipo: e.target.value })}
-                      aria-label="Tipo de entidad"
-                    >
-                      {Object.entries(TIPOS_ENTIDAD).map(([k, t]) => (
-                        <option key={k} value={k}>{t}</option>
-                      ))}
-                    </select>
-                    <input
-                      className="campo"
-                      placeholder="Nombre o razón social *"
-                      maxLength={150}
-                      value={nuevaEntidad.nombre}
-                      onChange={(e) => setNuevaEntidad({ ...nuevaEntidad, nombre: e.target.value })}
-                    />
-                    <input
-                      className="campo"
-                      inputMode="numeric"
-                      placeholder="Cédula o RUC (opcional)"
-                      maxLength={13}
-                      value={nuevaEntidad.documento}
-                      onChange={(e) => setNuevaEntidad({ ...nuevaEntidad, documento: e.target.value })}
-                    />
-                    <input
-                      className="campo"
-                      placeholder="Teléfono o correo de contacto (opcional)"
-                      maxLength={100}
-                      value={nuevaEntidad.contacto}
-                      onChange={(e) => setNuevaEntidad({ ...nuevaEntidad, contacto: e.target.value })}
-                    />
-                    <button
-                      type="button"
-                      disabled={guardando}
-                      onClick={guardarEntidad}
-                      className="btn-primario !min-h-[44px] w-full !text-sm disabled:opacity-50"
-                    >
-                      Guardar entidad
-                    </button>
-                  </div>
-                )}
 
                 <div>
                   <label htmlFor="sg-obs" className="etiqueta">Observaciones (opcional)</label>
