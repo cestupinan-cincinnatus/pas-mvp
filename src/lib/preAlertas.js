@@ -97,6 +97,26 @@ export async function descartarPreAlerta(id, motivo, usuario = null) {
   return data;
 }
 
+/** Revierte una pre-alerta descartada a pendiente_revision limpiando el descarte. */
+export async function revertirPreAlertaAPendiente(id) {
+  const { data, error } = await supabase
+    .from('pre_alertas')
+    .update({
+      estado: 'pendiente_revision',
+      motivo_descarte: null,
+      revisado_por: null,
+      revisado_en: null,
+    })
+    .eq('id', id)
+    .eq('estado', 'descartada')
+    .select()
+    .single();
+
+  if (error) throw error;
+  await cargarPreAlertas({ incluirCerradas: true });
+  return data;
+}
+
 /** Borra definitivamente una pre-alerta falsa (no se permite si ya fue confirmada). */
 export async function eliminarPreAlerta(id) {
   const { data, error } = await supabase.from('pre_alertas').delete().eq('id', id).select('id');
