@@ -174,6 +174,10 @@ function itemAReporte(i) {
     solicitudEdicion: false,
     solicitudMotivo: null,
     solicitudEn: null,
+    enAtencionEn: null,
+    motivoCierre: null,
+    cerradoEn: null,
+    cerradoPor: null,
     idCliente: i.idCliente,
     sincronizado: false,
     pendienteCreacion: true,
@@ -203,7 +207,12 @@ function emitir() {
   const uid = usuarioActual?.id;
   const cola = uid ? leerCola().filter((i) => i.uid === uid) : [];
   const activos = cola.filter((i) => !i.error);
-  const parches = new Map(activos.filter((i) => i.tipo === 'editar').map((i) => [String(i.reporteId), i.patch]));
+  const parches = new Map();
+  for (const item of activos) {
+    if (item.tipo !== 'editar') continue;
+    const key = String(item.reporteId);
+    parches.set(key, { ...(parches.get(key) || {}), ...(item.patch || {}) });
+  }
   const base = servidor.map((r) => (parches.has(String(r.id)) ? conParche(r, parches.get(String(r.id))) : r));
   const yaEnServidor = new Set(servidor.map((r) => r.idCliente));
   const nuevos = activos
@@ -212,7 +221,14 @@ function emitir() {
     .reverse();
   snapLista = [...nuevos, ...base];
   snapCola = cola;
-  snapEstado = { listo, cargando, error: errorCarga, sincronizando, pendientes: activos.length, rechazadas: cola.length - activos.length };
+  snapEstado = {
+    listo,
+    cargando,
+    error: errorCarga,
+    sincronizando,
+    pendientes: activos.length,
+    rechazadas: cola.length - activos.length,
+  };
   listeners.forEach((l) => l());
 }
 
@@ -232,9 +248,16 @@ function reemplazar(fila) {
 }
 
 async function refrescarUno(id) {
+  if (!id) return null;
   const { data } = await supabase.from('reportes').select('*').eq('id', id).maybeSingle();
-  if (data) reemplazar(data);
+  if (data) {
+    reemplazar(data);
+    return desdeFila(data);
+  }
+  return null;
 }
+
+export const refrescarReporte = refrescarUno;
 
 // ---------- Carga desde Supabase ----------
 export async function recargar() {
@@ -534,7 +557,7 @@ export function calcularKpis(lista) {
 export function ordenarPorGravedad(lista) {
   return [...lista].sort(
     (a, b) =>
-      META_PRIORIDAD[a.prioridad].orden - META_PRIORIDAD[b.prioridad].orden ||
+      (META_PRIORIDAD[a.prioridad]?.orden ?? 99) - (META_PRIORIDAD[b.prioridad]?.orden ?? 99) ||
       new Date(a.creado) - new Date(b.creado)
   );
 }
