@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { LogoPAS, NombrePAS, InsigniaPrioridad } from '../components/Marca.jsx';
 import { META_PRIORIDAD } from '../lib/prioridad.js';
@@ -12,7 +12,7 @@ import {
   useEstadoReportes,
   useReportes,
 } from '../lib/reportes.js';
-import { TIPOS_AYUDA, listarAyudas, registrarAyuda } from '../lib/ayudas.js';
+import { SUGERENCIAS, TIPOS_AYUDA, UNIDADES, listarAyudas, registrarAyuda } from '../lib/ayudas.js';
 import { TIPOS_ENTIDAD, listarEntidades } from '../lib/entidades.js';
 
 const aInputLocal = (d) => {
@@ -24,13 +24,24 @@ const formatoFecha = (iso) =>
   new Date(iso).toLocaleString('es-EC', { dateStyle: 'short', timeStyle: 'short' });
 
 const FORM_VACIO = () => ({
-  tipoAyuda: 'alimentos',
-  detalle: '',
   beneficiarios: '',
   entidadId: '',
   observaciones: '',
   entregadoEn: aInputLocal(new Date()),
 });
+
+let contadorFila = 0;
+const filaVacia = (extra = {}) => ({
+  key: ++contadorFila,
+  categoria: 'alimentos',
+  producto: '',
+  cantidad: '',
+  unidad: 'unidad',
+  presentacion: '',
+  ...extra,
+});
+
+const fmtNum = (n) => new Intl.NumberFormat('es-EC', { maximumFractionDigits: 2 }).format(n);
 
 function Dato({ etiqueta, children }) {
   return (
@@ -54,6 +65,7 @@ export default function Seguimiento() {
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
   const [f, setF] = useState(FORM_VACIO);
+  const [filas, setFilas] = useState(() => [filaVacia()]);
   const [guardando, setGuardando] = useState(false);
 
   const idReporte = reporte?.id;
@@ -80,6 +92,20 @@ export default function Seguimiento() {
 
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
 
+  const cambiarFila = (key, k, v) =>
+    setFilas((p) => p.map((x) => (x.key === key ? { ...x, [k]: v } : x)));
+  const quitarFila = (key) =>
+    setFilas((p) => (p.length > 1 ? p.filter((x) => x.key !== key) : [filaVacia()]));
+  const agregarFila = (extra = {}) =>
+    setFilas((p) => {
+      // si la última fila está en blanco, se reutiliza
+      const ult = p[p.length - 1];
+      if (ult && !ult.producto && !ult.cantidad) {
+        return [...p.slice(0, -1), { ...ult, ...extra }];
+      }
+      return [...p, filaVacia(extra)];
+    });
+
   const guardar = async (e) => {
     e.preventDefault();
     if (guardando || !reporte) return;
@@ -89,6 +115,7 @@ export default function Seguimiento() {
     const r = await registrarAyuda(reporte, {
       ...f,
       entidadId: f.entidadId ? Number(f.entidadId) : null,
+      items: filas,
     });
     setGuardando(false);
     if (!r.ok) {
@@ -97,8 +124,23 @@ export default function Seguimiento() {
     }
     setOk('Entrega registrada.');
     setF({ ...FORM_VACIO(), entidadId: f.entidadId });
+    setFilas([filaVacia()]);
     cargar();
   };
+
+  // Total acumulado del caso: suma por producto + unidad
+  const totales = useMemo(() => {
+    const m = new Map();
+    for (const a of ayudas) {
+      for (const i of a.items || []) {
+        const k = `${i.producto.trim().toLowerCase()}|${i.unidad}`;
+        const t = m.get(k) || { producto: i.producto.trim(), unidad: i.unidad, cantidad: 0 };
+        t.cantidad += i.cantidad;
+        m.set(k, t);
+      }
+    }
+    return [...m.values()].sort((x, y) => x.producto.localeCompare(y.producto, 'es'));
+  }, [ayudas]);
 
   const cabecera = (
     <header className="sticky top-0 z-[1100] flex items-center gap-3 bg-pizarra px-4 py-3 text-humo shadow-lg">
@@ -173,90 +215,74 @@ export default function Seguimiento() {
           </div>
         )}
 
-        <div className="grid gap-4 lg:grid-cols-2">
-          <div className="space-y-4">
-            {/* Resumen del triaje */}
-            <section
-              className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200"
-              style={{ borderLeft: `6px solid ${meta.color}` }}
-            >
-              <h2 className="text-lg font-black">Datos del triaje</h2>
-              <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
-                <Dato etiqueta="Contacto">{reporte.contacto || '—'}</Dato>
-                <Dato etiqueta="Teléfono">
-                  {reporte.telefono ? <a href={`tel:${reporte.telefono}`} className="text-sky-700 underline">{reporte.telefono}</a> : '—'}
-                </Dato>
-                <Dato etiqueta="Personas afectadas">{reporte.personas}</Dato>
-                <Dato etiqueta="Personas atrapadas">{reporte.personasAtrapadas ? 'SÍ 🔴' : 'No'}</Dato>
-                <Dato etiqueta="Nivel del agua">{ETIQUETA_AGUA[reporte.nivelAgua] || reporte.nivelAgua}</Dato>
-                <Dato etiqueta="Estado de la vivienda">{ETIQUETA_VIVIENDA[reporte.estadoVivienda] || reporte.estadoVivienda}</Dato>
-                <Dato etiqueta="Grupos vulnerables">
-                  {reporte.vulnerables?.length
-                    ? reporte.vulnerables.map((v) => ETIQUETA_VULNERABLE[v] || v).join(', ')
-                    : 'Ninguno'}
-                </Dato>
-                <Dato etiqueta="Registrado">{reporte.creado ? formatoFecha(reporte.creado) : '—'}</Dato>
-              </div>
-              {reporte.observaciones && (
-                <p className="mt-3 rounded-xl bg-slate-50 p-3 text-sm italic text-slate-700">“{reporte.observaciones}”</p>
-              )}
-              {cerrado && (
-                <p className="mt-3 rounded-xl bg-slate-100 p-3 text-sm text-slate-700">
-                  <b>Caso cerrado.</b> {reporte.motivoCierre ? `Motivo: ${reporte.motivoCierre}.` : ''}{' '}
-                  {reporte.cerradoEn ? `(${formatoFecha(reporte.cerradoEn)})` : ''} No admite nuevas entregas hasta que
-                  un administrador lo reabra.
-                </p>
-              )}
-              {sinSincronizar && (
-                <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-900">
-                  Este caso aún no se sincronizó. El seguimiento se habilita cuando llegue al servidor.
-                </p>
-              )}
-            </section>
-
-            {/* Entregas */}
-            <section className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
-              <h2 className="text-lg font-black">Entregas de ayuda ({ayudas.length})</h2>
-              {cargando ? (
-                <p className="mt-2 text-sm text-slate-600">Cargando…</p>
-              ) : ayudas.length === 0 ? (
-                <p className="mt-2 text-sm text-slate-600">Aún no hay entregas registradas para este caso.</p>
-              ) : (
-                <ul className="mt-3 space-y-2">
-                  {ayudas.map((a) => (
-                    <li key={a.id} className="rounded-xl border border-slate-200 p-3 text-sm">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="rounded bg-sky-100 px-2 py-0.5 text-xs font-extrabold text-sky-900">
-                          {TIPOS_AYUDA[a.tipoAyuda] || a.tipoAyuda}
-                        </span>
-                        <span className="text-xs text-slate-500">{formatoFecha(a.entregadoEn)}</span>
-                      </div>
-                      <p className="mt-1.5 font-semibold">{a.detalle}</p>
-                      <p className="mt-1 text-xs text-slate-600">
-                        Prestó: <b>{a.entidad}</b>
-                        {a.entidadTipo ? ` (${TIPOS_ENTIDAD[a.entidadTipo] || a.entidadTipo})` : ''}
-                        {a.beneficiarios != null ? ` · ${a.beneficiarios} beneficiarios` : ''}
-                      </p>
-                      {a.observaciones && <p className="mt-1 text-xs italic text-slate-600">{a.observaciones}</p>}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
+        {/* Resumen del triaje (compacto, ancho completo) */}
+        <section
+          className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200"
+          style={{ borderLeft: `6px solid ${meta.color}` }}
+        >
+          <h2 className="text-sm font-black uppercase tracking-wide text-slate-500">Datos del triaje</h2>
+          <div className="mt-3 grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
+            <Dato etiqueta="Contacto">{reporte.contacto || '—'}</Dato>
+            <Dato etiqueta="Teléfono">
+              {reporte.telefono ? <a href={`tel:${reporte.telefono}`} className="text-sky-700 underline">{reporte.telefono}</a> : '—'}
+            </Dato>
+            <Dato etiqueta="Personas afectadas">{reporte.personas}</Dato>
+            <Dato etiqueta="Personas atrapadas">{reporte.personasAtrapadas ? 'SÍ 🔴' : 'No'}</Dato>
+            <Dato etiqueta="Nivel del agua">{ETIQUETA_AGUA[reporte.nivelAgua] || reporte.nivelAgua}</Dato>
+            <Dato etiqueta="Vivienda">{ETIQUETA_VIVIENDA[reporte.estadoVivienda] || reporte.estadoVivienda}</Dato>
+            <Dato etiqueta="Grupos vulnerables">
+              {reporte.vulnerables?.length
+                ? reporte.vulnerables.map((v) => ETIQUETA_VULNERABLE[v] || v).join(', ')
+                : 'Ninguno'}
+            </Dato>
+            <Dato etiqueta="Registrado">{reporte.creado ? formatoFecha(reporte.creado) : '—'}</Dato>
           </div>
+          {reporte.observaciones && (
+            <p className="mt-3 rounded-xl bg-slate-50 p-3 text-sm italic text-slate-700">“{reporte.observaciones}”</p>
+          )}
+          {cerrado && (
+            <p className="mt-3 rounded-xl bg-slate-100 p-3 text-sm text-slate-700">
+              <b>Caso cerrado.</b> {reporte.motivoCierre ? `Motivo: ${reporte.motivoCierre}.` : ''}{' '}
+              {reporte.cerradoEn ? `(${formatoFecha(reporte.cerradoEn)})` : ''} No admite nuevas entregas hasta que
+              un administrador lo reabra.
+            </p>
+          )}
+          {sinSincronizar && (
+            <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-900">
+              Este caso aún no se sincronizó. El seguimiento se habilita cuando llegue al servidor.
+            </p>
+          )}
+        </section>
 
-          {/* Formulario */}
-          <div>
+        <div className="grid gap-4 lg:grid-cols-5">
+          {/* Formulario (primero en móvil) */}
+          <div className="lg:col-span-3">
             {puedeRegistrar ? (
-              <form onSubmit={guardar} className="space-y-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+              <form onSubmit={guardar} className="space-y-4 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
                 <h2 className="text-lg font-black">Registrar entrega</h2>
 
+                {/* 1. Datos de la entrega */}
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
-                    <label htmlFor="sg-tipo" className="etiqueta">Tipo de ayuda *</label>
-                    <select id="sg-tipo" className="campo" value={f.tipoAyuda} onChange={(e) => set('tipoAyuda', e.target.value)}>
-                      {Object.entries(TIPOS_AYUDA).map(([k, t]) => (
-                        <option key={k} value={k}>{t}</option>
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="sg-entidad" className="etiqueta !mb-0">Quién prestó la ayuda *</label>
+                      {usuario?.rol === 'admin' && (
+                        <Link to="/entidades" className="text-xs font-extrabold text-sky-700 hover:underline">
+                          Gestionar →
+                        </Link>
+                      )}
+                    </div>
+                    <select
+                      id="sg-entidad"
+                      className="campo mt-1"
+                      value={f.entidadId}
+                      onChange={(e) => set('entidadId', e.target.value)}
+                    >
+                      <option value="">Selecciona…</option>
+                      {entidades.map((en) => (
+                        <option key={en.id} value={en.id}>
+                          {en.nombre} ({en.tipo === 'juridica' ? 'jurídica' : 'natural'})
+                        </option>
                       ))}
                     </select>
                   </div>
@@ -272,76 +298,162 @@ export default function Seguimiento() {
                     />
                   </div>
                 </div>
+                {entidades.length === 0 && !cargando && (
+                  <p className="-mt-2 text-xs text-amber-800">
+                    No hay entidades registradas aún.{' '}
+                    {usuario?.rol === 'admin'
+                      ? 'Regístralas en Entidades antes de cargar entregas.'
+                      : 'Solicita a un administrador que registre la entidad cooperante.'}
+                  </p>
+                )}
 
-                <div>
-                  <label htmlFor="sg-detalle" className="etiqueta">Qué se entregó y cuánto *</label>
-                  <textarea
-                    id="sg-detalle"
-                    rows={3}
-                    maxLength={500}
-                    className="campo"
-                    placeholder="Ej.: 2 kits de alimentos y 12 botellones de agua"
-                    value={f.detalle}
-                    onChange={(e) => set('detalle', e.target.value)}
-                  />
-                  <p className="mt-1 text-right text-xs text-slate-500">{f.detalle.length}/500</p>
-                </div>
+                {/* 2. Productos: una línea por producto, como una factura sin precios */}
+                <fieldset className="space-y-3">
+                  <legend className="etiqueta">Qué se entregó y cuánto *</legend>
 
-                <div>
-                  <label htmlFor="sg-benef" className="etiqueta">Personas beneficiadas (opcional)</label>
-                  <input
-                    id="sg-benef"
-                    type="number"
-                    inputMode="numeric"
-                    min={0}
-                    className="campo"
-                    value={f.beneficiarios}
-                    onChange={(e) => set('beneficiarios', e.target.value)}
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <label htmlFor="sg-entidad" className="etiqueta !mb-0">Quién prestó la ayuda *</label>
-                    {usuario?.rol === 'admin' && (
-                      <Link to="/entidades" className="text-xs font-extrabold text-sky-700 hover:underline">
-                        Gestionar entidades →
-                      </Link>
-                    )}
+                  <div className="rounded-xl bg-slate-50 p-2.5">
+                    <p className="mb-1.5 text-xs font-bold text-slate-500">Toca para añadir rápido:</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {Object.entries(SUGERENCIAS).flatMap(([cat, lista]) =>
+                        lista.map(([prod, uni]) => (
+                          <button
+                            key={`${cat}-${prod}`}
+                            type="button"
+                            onClick={() => agregarFila({ categoria: cat, producto: prod, unidad: uni })}
+                            className="rounded-full bg-white px-3 py-1.5 text-xs font-bold text-slate-700 ring-1 ring-slate-300 hover:bg-sky-50"
+                          >
+                            + {prod}
+                          </button>
+                        ))
+                      )}
+                    </div>
                   </div>
-                  <select
-                    id="sg-entidad"
-                    className="campo mt-1"
-                    value={f.entidadId}
-                    onChange={(e) => set('entidadId', e.target.value)}
-                  >
-                    <option value="">Selecciona…</option>
-                    {entidades.map((en) => (
-                      <option key={en.id} value={en.id}>
-                        {en.nombre} ({en.tipo === 'juridica' ? 'jurídica' : 'natural'})
-                      </option>
-                    ))}
-                  </select>
-                  {entidades.length === 0 && !cargando && (
-                    <p className="mt-1 text-xs text-amber-800">
-                      No hay entidades registradas aún.{' '}
-                      {usuario?.rol === 'admin'
-                        ? 'Regístralas en Entidades antes de cargar entregas.'
-                        : 'Solicita a un administrador que registre la entidad cooperante.'}
-                    </p>
-                  )}
-                </div>
 
-                <div>
-                  <label htmlFor="sg-obs" className="etiqueta">Observaciones (opcional)</label>
-                  <textarea
-                    id="sg-obs"
-                    rows={2}
-                    maxLength={500}
-                    className="campo"
-                    value={f.observaciones}
-                    onChange={(e) => set('observaciones', e.target.value)}
-                  />
+                  <ul className="space-y-2.5">
+                    {filas.map((fila, idx) => (
+                      <li key={fila.key} className="rounded-xl border border-slate-200 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold text-slate-500">Producto {idx + 1}</span>
+                          <button
+                            type="button"
+                            onClick={() => quitarFila(fila.key)}
+                            aria-label={`Quitar producto ${idx + 1}`}
+                            className="rounded-lg px-2 py-1 text-sm font-black text-slate-500 hover:bg-red-50 hover:text-critico"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                        <div className="mt-1 grid grid-cols-6 gap-2">
+                          <div className="col-span-6 sm:col-span-3">
+                            <label className="sr-only" htmlFor={`sg-prod-${fila.key}`}>Producto</label>
+                            <input
+                              id={`sg-prod-${fila.key}`}
+                              list="sg-sugeridos"
+                              maxLength={100}
+                              className="campo"
+                              placeholder="Producto (ej. Arroz)"
+                              value={fila.producto}
+                              onChange={(e) => cambiarFila(fila.key, 'producto', e.target.value)}
+                            />
+                          </div>
+                          <div className="col-span-3 sm:col-span-1">
+                            <label className="sr-only" htmlFor={`sg-cant-${fila.key}`}>Cantidad</label>
+                            <input
+                              id={`sg-cant-${fila.key}`}
+                              inputMode="decimal"
+                              className="campo"
+                              placeholder="Cant."
+                              value={fila.cantidad}
+                              onChange={(e) => cambiarFila(fila.key, 'cantidad', e.target.value)}
+                            />
+                          </div>
+                          <div className="col-span-3 sm:col-span-2">
+                            <label className="sr-only" htmlFor={`sg-uni-${fila.key}`}>Unidad</label>
+                            <select
+                              id={`sg-uni-${fila.key}`}
+                              className="campo"
+                              value={fila.unidad}
+                              onChange={(e) => cambiarFila(fila.key, 'unidad', e.target.value)}
+                            >
+                              {Object.entries(UNIDADES).map(([k, t]) => (
+                                <option key={k} value={k}>{t}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="col-span-3">
+                            <label className="sr-only" htmlFor={`sg-pres-${fila.key}`}>Presentación</label>
+                            <input
+                              id={`sg-pres-${fila.key}`}
+                              maxLength={60}
+                              className="campo"
+                              placeholder="Presentación (ej. 100 g)"
+                              value={fila.presentacion}
+                              onChange={(e) => cambiarFila(fila.key, 'presentacion', e.target.value)}
+                            />
+                          </div>
+                          <div className="col-span-3">
+                            <label className="sr-only" htmlFor={`sg-cat-${fila.key}`}>Categoría</label>
+                            <select
+                              id={`sg-cat-${fila.key}`}
+                              className="campo"
+                              value={fila.categoria}
+                              onChange={(e) => cambiarFila(fila.key, 'categoria', e.target.value)}
+                            >
+                              {Object.entries(TIPOS_AYUDA).map(([k, t]) => (
+                                <option key={k} value={k}>{t}</option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+
+                  <datalist id="sg-sugeridos">
+                    {[...new Set(Object.values(SUGERENCIAS).flat().map(([p]) => p))].map((p) => (
+                      <option key={p} value={p} />
+                    ))}
+                  </datalist>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilas((p) => [...p, filaVacia()]);
+                    }}
+                    className="w-full rounded-xl border-2 border-dashed border-slate-300 py-2.5 text-sm font-extrabold text-slate-600 hover:bg-slate-50"
+                  >
+                    ＋ Añadir otro producto
+                  </button>
+                  <p className="text-xs text-slate-500">
+                    Ej.: «Arroz · 2 · kg» o «Tallarines · 2 · paquetes · 100 g». Usa la presentación solo para el
+                    tamaño del empaque.
+                  </p>
+                </fieldset>
+
+                {/* 3. Cierre del formulario */}
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label htmlFor="sg-benef" className="etiqueta">Personas beneficiadas</label>
+                    <input
+                      id="sg-benef"
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      className="campo"
+                      value={f.beneficiarios}
+                      onChange={(e) => set('beneficiarios', e.target.value)}
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label htmlFor="sg-obs" className="etiqueta">Observaciones (opcional)</label>
+                    <input
+                      id="sg-obs"
+                      maxLength={500}
+                      className="campo"
+                      value={f.observaciones}
+                      onChange={(e) => set('observaciones', e.target.value)}
+                    />
+                  </div>
                 </div>
 
                 <button type="submit" disabled={guardando} className="btn-primario w-full disabled:opacity-50">
@@ -359,6 +471,75 @@ export default function Seguimiento() {
                   : 'El registro de entregas se habilita cuando el reporte esté sincronizado.'}
               </div>
             )}
+          </div>
+
+          {/* Historial y totales */}
+          <div className="space-y-4 lg:col-span-2">
+            <section className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+              <h2 className="text-lg font-black">Total entregado en este caso</h2>
+              {cargando ? (
+                <p className="mt-2 text-sm text-slate-600">Cargando…</p>
+              ) : totales.length === 0 ? (
+                <p className="mt-2 text-sm text-slate-600">Aún no hay productos registrados.</p>
+              ) : (
+                <ul className="mt-2 divide-y divide-slate-100 text-sm">
+                  {totales.map((t) => (
+                    <li key={`${t.producto}|${t.unidad}`} className="flex items-center justify-between gap-3 py-1.5">
+                      <span className="font-semibold">{t.producto}</span>
+                      <span className="whitespace-nowrap font-black text-slate-800">
+                        {fmtNum(t.cantidad)} <span className="font-semibold text-slate-500">{UNIDADES[t.unidad] || t.unidad}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <section className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+              <h2 className="text-lg font-black">Entregas ({ayudas.length})</h2>
+              {cargando ? (
+                <p className="mt-2 text-sm text-slate-600">Cargando…</p>
+              ) : ayudas.length === 0 ? (
+                <p className="mt-2 text-sm text-slate-600">Aún no hay entregas registradas para este caso.</p>
+              ) : (
+                <ul className="mt-3 space-y-2.5">
+                  {ayudas.map((a) => (
+                    <li key={a.id} className="rounded-xl border border-slate-200 p-3 text-sm">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-extrabold">{a.entidad}
+                          {a.entidadTipo ? <span className="font-semibold text-slate-500"> ({TIPOS_ENTIDAD[a.entidadTipo] || a.entidadTipo})</span> : null}
+                        </span>
+                        <span className="text-xs text-slate-500">{formatoFecha(a.entregadoEn)}</span>
+                      </div>
+                      {a.items?.length ? (
+                        <ul className="mt-2 space-y-1">
+                          {a.items.map((i) => (
+                            <li key={i.id} className="flex items-baseline justify-between gap-3">
+                              <span>
+                                {i.producto}
+                                {i.presentacion ? <span className="text-slate-500"> · {i.presentacion}</span> : null}
+                              </span>
+                              <span className="whitespace-nowrap font-bold">
+                                {fmtNum(i.cantidad)} <span className="font-semibold text-slate-500">{UNIDADES[i.unidad] || i.unidad}</span>
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="mt-1.5 font-semibold">{a.detalle}</p>
+                      )}
+                      {(a.beneficiarios != null || a.observaciones) && (
+                        <p className="mt-2 border-t border-slate-100 pt-1.5 text-xs text-slate-600">
+                          {a.beneficiarios != null ? `${a.beneficiarios} beneficiarios` : ''}
+                          {a.beneficiarios != null && a.observaciones ? ' · ' : ''}
+                          {a.observaciones ? <i>{a.observaciones}</i> : null}
+                        </p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
           </div>
         </div>
       </main>
