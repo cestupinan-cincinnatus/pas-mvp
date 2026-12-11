@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth, ETIQUETA_ROL } from '../lib/auth.js';
 import {
@@ -20,10 +20,17 @@ import PanelTriaje from '../components/PanelTriaje.jsx';
 
 function Kpi({ titulo, valor, color, texto = 'text-white', sub }) {
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-3 py-2" style={{ background: color }}>
-      <div className={`text-2xl font-black leading-none tabular-nums sm:text-4xl ${texto}`}>{valor}</div>
+    <div
+      className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-3 py-2 ring-1 ring-white/10"
+      style={{ background: color }}
+    >
+      <div className={`text-2xl font-black leading-none tabular-nums sm:text-4xl ${texto}`}>
+        {valor}
+      </div>
       <div className={`min-w-0 leading-tight ${texto}`}>
-        <div className="truncate text-xs font-extrabold uppercase tracking-wide sm:text-sm">{titulo}</div>
+        <div className="truncate text-xs font-extrabold uppercase tracking-wide sm:text-sm">
+          {titulo}
+        </div>
         <div className="hidden truncate text-[11px] opacity-90 sm:block">{sub}</div>
       </div>
     </div>
@@ -54,6 +61,8 @@ export default function Dashboard() {
   const [seleccionId, setSeleccionId] = useState(null);
   const [vistaMovil, setVistaMovil] = useState('mapa'); // mapa | reportes
   const [enLinea, setEnLinea] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
+  const [menuCrearAbierto, setMenuCrearAbierto] = useState(false);
+  const menuCrearRef = useRef(null);
 
   const kpis = useMemo(() => calcularKpis(reportes), [reportes]);
   const esAdmin = usuario?.rol === 'admin';
@@ -69,6 +78,24 @@ export default function Dashboard() {
       window.removeEventListener('offline', off);
     };
   }, []);
+
+  useEffect(() => {
+    if (!menuCrearAbierto) return;
+    const onClickFuera = (e) => {
+      if (menuCrearRef.current && !menuCrearRef.current.contains(e.target)) {
+        setMenuCrearAbierto(false);
+      }
+    };
+    const onEsc = (e) => {
+      if (e.key === 'Escape') setMenuCrearAbierto(false);
+    };
+    document.addEventListener('mousedown', onClickFuera);
+    document.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('mousedown', onClickFuera);
+      document.removeEventListener('keydown', onEsc);
+    };
+  }, [menuCrearAbierto]);
 
   const maxMm = useMemo(() => (clima.wrf ? maximoPaso(clima.wrf, paso) : 0), [clima.wrf, paso]);
 
@@ -141,7 +168,8 @@ export default function Dashboard() {
               </button>
 
               <span className="rounded-lg bg-pizarra-700 px-2.5 py-1 text-xs sm:text-sm">
-                <b>{usuario?.nombre}</b> · <span className="text-cian-claro">{ETIQUETA_ROL[usuario?.rol]}</span>
+                <b>{usuario?.nombre}</b> ·{' '}
+                <span className="text-cian-claro">{ETIQUETA_ROL[usuario?.rol]}</span>
               </span>
 
               {esAdmin && (
@@ -171,7 +199,7 @@ export default function Dashboard() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-stretch gap-2 px-3 pb-2.5">
+          <div className="flex flex-col gap-2 px-3 pb-2.5 xl:flex-row xl:items-stretch">
             <div className="grid min-w-0 flex-1 grid-cols-2 gap-1.5 sm:gap-2 lg:grid-cols-4">
               <Kpi titulo="Críticos" valor={kpis.criticos} color="#DC2626" sub="Atención inmediata" />
               <Kpi titulo="Urgentes" valor={kpis.urgentes} color="#D97706" sub="Atención prioritaria" />
@@ -179,29 +207,68 @@ export default function Dashboard() {
               <Kpi titulo="Atendidos" valor={kpis.atendidos} color="#0284C7" sub="Casos cerrados" />
             </div>
 
-            <div className="grid w-full grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:gap-2">
-              <Link to="/reportar" className="btn-primario !min-h-[44px] !px-3 !text-sm sm:!min-h-[50px]">
-                ＋ Nuevo reporte
-              </Link>
-              <Link to="/pre-alertas" className="btn-claro !min-h-[44px] !px-3 !text-sm sm:!min-h-[50px]">
+            <div className="flex flex-wrap items-center gap-2 xl:shrink-0 xl:flex-nowrap">
+              <div ref={menuCrearRef} className="relative flex-1 sm:flex-initial">
+                <button
+                  type="button"
+                  onClick={() => setMenuCrearAbierto((v) => !v)}
+                  aria-expanded={menuCrearAbierto}
+                  aria-haspopup="menu"
+                  className="btn-primario w-full !min-h-[44px] !px-4 !text-sm sm:w-auto sm:!min-h-[50px]"
+                >
+                  <span>＋ Nuevo</span>
+                  <span aria-hidden="true">{menuCrearAbierto ? '▴' : '▾'}</span>
+                </button>
+
+                {menuCrearAbierto && (
+                  <div
+                    role="menu"
+                    aria-label="Opciones para crear"
+                    className="absolute right-0 z-[1100] mt-1.5 w-56 rounded-xl bg-pizarra-700 p-1.5 text-humo shadow-2xl ring-1 ring-white/15"
+                  >
+                    <Link
+                      to="/reportar"
+                      role="menuitem"
+                      onClick={() => setMenuCrearAbierto(false)}
+                      className="flex min-h-[42px] items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold text-humo hover:bg-pizarra-600 focus:bg-pizarra-600 focus:outline-none"
+                    >
+                      <span>📝</span>
+                      <span>Nuevo reporte</span>
+                    </Link>
+                    <Link
+                      to="/puntos-seguros"
+                      role="menuitem"
+                      onClick={() => setMenuCrearAbierto(false)}
+                      className="flex min-h-[42px] items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold text-humo hover:bg-pizarra-600 focus:bg-pizarra-600 focus:outline-none"
+                    >
+                      <span>🛡</span>
+                      <span>Nuevo punto seguro</span>
+                    </Link>
+                  </div>
+                )}
+              </div>
+
+              <Link
+                to="/pre-alertas"
+                className="btn-claro flex-1 !min-h-[44px] !px-3 !text-sm sm:flex-initial sm:!min-h-[50px]"
+              >
                 Pre-alertas ({preAlertas.length})
               </Link>
-              <Link to="/puntos-seguros" className="btn-claro !min-h-[44px] !px-3 !text-sm sm:!min-h-[50px]">
-                ＋ Punto seguro
-              </Link>
-              <button
-                type="button"
-                onClick={() => setVistaMovil('reportes')}
-                className="btn-claro !min-h-[44px] !px-3 !text-sm lg:hidden"
-              >
-                {esAdmin ? `Todos los reportes (${reportes.length})` : `Mis reportes (${reportes.length})`}
-              </button>
+
               <Link
                 to="/comunidad"
-                className="btn-claro col-span-2 !min-h-[42px] !px-3 !text-sm sm:col-span-1 sm:!min-h-[50px]"
+                className="btn-claro flex-1 !min-h-[44px] !px-3 !text-sm sm:flex-initial sm:!min-h-[50px]"
               >
                 Hub Ciudadano
               </Link>
+
+              <button
+                type="button"
+                onClick={() => setVistaMovil('reportes')}
+                className="btn-claro flex-1 !min-h-[44px] !px-3 !text-sm sm:flex-initial lg:hidden"
+              >
+                {esAdmin ? `Reportes (${reportes.length})` : `Mis reportes (${reportes.length})`}
+              </button>
             </div>
           </div>
 
@@ -322,7 +389,12 @@ export default function Dashboard() {
             </div>
             {timelineAbierto && (
               <div className="pointer-events-auto">
-                <TimelineWRF pasos={clima.wrf?.pasos} paso={paso} setPaso={setPaso} deshabilitado={!clima.wrf} />
+                <TimelineWRF
+                  pasos={clima.wrf?.pasos}
+                  paso={paso}
+                  setPaso={setPaso}
+                  deshabilitado={!clima.wrf}
+                />
               </div>
             )}
           </div>
@@ -333,7 +405,12 @@ export default function Dashboard() {
             vistaMovil === 'reportes' ? 'flex flex-col' : 'hidden'
           }`}
         >
-          <PanelTriaje usuario={usuario} reportes={reportes} seleccionId={seleccionId} onSeleccion={seleccionar} />
+          <PanelTriaje
+            usuario={usuario}
+            reportes={reportes}
+            seleccionId={seleccionId}
+            onSeleccion={seleccionar}
+          />
         </aside>
       </main>
 
