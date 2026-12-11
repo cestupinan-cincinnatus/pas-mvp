@@ -7,6 +7,7 @@ import {
   eliminarPreAlerta,
   ETIQUETA_ESTADO_PRE_ALERTA,
   pasarPreAlertaATriaje,
+  puedeRevertirPreAlerta,
   revertirPreAlertaAPendiente,
   usePreAlertas,
 } from '../lib/preAlertas.js';
@@ -223,7 +224,7 @@ export default function PreAlertas() {
   const location = useLocation();
   const detalleRef = useRef(null);
 
-  const [filtroEstado, setFiltroEstado] = useState('todas'); // todas | pendiente_revision | en_triaje | descartada
+  const [filtroEstado, setFiltroEstado] = useState('todas');
   const [paginaActual, setPaginaActual] = useState(1);
   const [seleccionadaId, setSeleccionadaId] = useState(null);
   const [casoADescartar, setCasoADescartar] = useState(null);
@@ -322,11 +323,18 @@ export default function PreAlertas() {
 
   const manejarRevertirAPendiente = async (pa) => {
     if (pa.estado !== 'descartada') return;
+    if (!puedeRevertirPreAlerta(pa, usuario)) {
+      setMensaje({
+        tipo: 'error',
+        texto: 'Solo el administrador o quien descartó esta pre-alerta puede restablecerla.',
+      });
+      return;
+    }
     const cod = pa.codigo || `PRE-${pa.id}`;
     setMensaje(null);
     setOcupadoId(pa.id);
     try {
-      await revertirPreAlertaAPendiente(pa.id);
+      await revertirPreAlertaAPendiente(pa.id, usuario, pa);
       setMensaje({
         tipo: 'ok',
         texto: `${cod} revertida y enviada nuevamente a Pendientes de revisión.`,
@@ -393,6 +401,9 @@ export default function PreAlertas() {
     return pa.revisor_nombre || 'Otro operador';
   };
 
+  const puedeRevertirSeleccionada =
+    seleccionada?.estado === 'descartada' && puedeRevertirPreAlerta(seleccionada, usuario);
+
   const esOtroOperador =
     seleccionada?.estado === 'en_triaje' &&
     Boolean(seleccionada?.revisado_por) &&
@@ -404,6 +415,10 @@ export default function PreAlertas() {
     if (estado === 'confirmada') return 'bg-emerald-700 text-white';
     return 'bg-purple-700 text-white';
   };
+
+  const metaPrioridad = seleccionada?.prioridad_sugerida
+    ? META_PRIORIDAD[seleccionada.prioridad_sugerida] || null
+    : null;
 
   return (
     <div className="min-h-dvh bg-humo text-pizarra">
@@ -445,7 +460,8 @@ export default function PreAlertas() {
             </h1>
             <p className="text-xs leading-relaxed text-slate-600 sm:text-sm">
               Flujo secuencial: <b>1. Iniciar verificación</b> → <b>2. Emitir reporte oficial</b> o{' '}
-              <b>Descartar</b>. En <b>Descartadas</b> puedes <b>revertir a pendientes</b> o <b>eliminar</b>.
+              <b>Descartar</b>. En <b>Descartadas</b>, solo quien descartó o el admin puede{' '}
+              <b>revertir a pendientes</b>.
             </p>
           </div>
 
@@ -644,6 +660,14 @@ export default function PreAlertas() {
                         <span className="text-sm font-black text-slate-800">
                           {seleccionada.codigo || `PRE-${seleccionada.id}`}
                         </span>
+                        {metaPrioridad && (
+                          <span
+                            className="rounded-full px-2.5 py-0.5 text-[11px] font-extrabold text-white"
+                            style={{ background: metaPrioridad.color }}
+                          >
+                            Sugerida: {metaPrioridad.etiqueta}
+                          </span>
+                        )}
                       </div>
                       <h2 className="pt-1 text-lg font-black leading-snug text-pizarra sm:text-xl">
                         {seleccionada.canton} — {seleccionada.sector}
@@ -696,14 +720,16 @@ export default function PreAlertas() {
 
                       {seleccionada.estado === 'descartada' && (
                         <>
-                          <button
-                            type="button"
-                            disabled={ocupadoId === seleccionada.id}
-                            onClick={() => manejarRevertirAPendiente(seleccionada)}
-                            className="min-h-[38px] flex-1 rounded-xl bg-purple-50 px-3.5 text-xs font-extrabold text-purple-800 ring-1 ring-purple-200 hover:bg-purple-100 disabled:opacity-50 sm:flex-none"
-                          >
-                            {ocupadoId === seleccionada.id ? 'Revirtiendo…' : '↩ Revertir a pendientes'}
-                          </button>
+                          {puedeRevertirSeleccionada && (
+                            <button
+                              type="button"
+                              disabled={ocupadoId === seleccionada.id}
+                              onClick={() => manejarRevertirAPendiente(seleccionada)}
+                              className="min-h-[38px] flex-1 rounded-xl bg-purple-50 px-3.5 text-xs font-extrabold text-purple-800 ring-1 ring-purple-200 hover:bg-purple-100 disabled:opacity-50 sm:flex-none"
+                            >
+                              {ocupadoId === seleccionada.id ? 'Revirtiendo…' : '↩ Revertir a pendientes'}
+                            </button>
+                          )}
 
                           <button
                             type="button"
@@ -750,10 +776,12 @@ export default function PreAlertas() {
                         ? `«${seleccionada.motivo_descarte}»`
                         : 'Sin motivo registrado'}
                       {nombreVerificador(seleccionada)
-                        ? ` · Revisada por ${nombreVerificador(seleccionada)}`
+                        ? ` · Descartada por ${nombreVerificador(seleccionada)}`
                         : ''}
                       {seleccionada.revisado_en ? ` (${formatoHora(seleccionada.revisado_en)})` : ''}.
-                      {' '}Puedes <b>revertirla a pendientes</b> si fue un descarte por error, o <b>eliminarla definitivamente</b>.
+                      {puedeRevertirSeleccionada
+                        ? ' Puedes revertirla a pendientes si fue un descarte por error, o eliminarla definitivamente.'
+                        : ' Solo quien la descartó o un administrador puede revertirla a pendientes.'}
                     </div>
                   )}
 
@@ -777,119 +805,79 @@ export default function PreAlertas() {
                       </span>
                       <span className="mt-0.5 block font-semibold text-slate-800">
                         {seleccionada.personas_estimadas ?? 'No indicado'}
+                        {seleccionada.personas_atrapadas ? ' · Posibles atrapados' : ''}
                       </span>
                     </div>
                     <div className="min-w-0">
                       <span className="block text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                        Nivel de agua estimado
+                        Agua / Vivienda
                       </span>
-                      <span className="mt-0.5 block font-semibold text-slate-800">
-                        {seleccionada.nivel_agua_estimado
-                          ? ETIQUETA_AGUA[seleccionada.nivel_agua_estimado] ||
-                            seleccionada.nivel_agua_estimado
-                          : 'No indicado'}
+                      <span className="mt-0.5 block break-words font-semibold text-slate-800">
+                        {ETIQUETA_AGUA[seleccionada.nivel_agua_estimado] ||
+                          seleccionada.nivel_agua_estimado ||
+                          'No indicado'}{' '}
+                        ·{' '}
+                        {ETIQUETA_VIVIENDA[seleccionada.estado_vivienda_estimado] ||
+                          seleccionada.estado_vivienda_estimado ||
+                          'No indicado'}
                       </span>
                     </div>
                     <div className="min-w-0">
                       <span className="block text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                        Prioridad sugerida
+                        Inmueble / Mascotas
                       </span>
-                      <span className="mt-0.5 block font-semibold text-slate-800">
-                        {seleccionada.prioridad_sugerida
-                          ? META_PRIORIDAD[seleccionada.prioridad_sugerida]?.etiqueta ||
-                            seleccionada.prioridad_sugerida
-                          : 'No indicada'}
+                      <span className="mt-0.5 block break-words font-semibold text-slate-800">
+                        {TIPO_INMUEBLE[seleccionada.tipo_inmueble] ||
+                          seleccionada.tipo_inmueble ||
+                          'No indicado'}
+                        {seleccionada.tiene_mascotas ? ' · Con mascotas' : ''}
                       </span>
                     </div>
                   </div>
 
-                  <div
-                    className={`grid grid-cols-1 gap-3 rounded-xl bg-slate-50 p-3.5 text-xs sm:grid-cols-2 sm:p-4 sm:text-sm ${
-                      pocasAlertasEnPagina ? 'xl:grid-cols-3' : ''
-                    }`}
-                  >
-                    {[
-                      ['Nombres', seleccionada.nombres],
-                      ['Cédula', seleccionada.cedula],
-                      [
-                        'Tipo de lugar',
-                        TIPO_INMUEBLE[seleccionada.tipo_inmueble] || seleccionada.tipo_inmueble,
-                      ],
-                      [
-                        'Estado de vivienda',
-                        seleccionada.estado_vivienda_estimado
-                          ? ETIQUETA_VIVIENDA[seleccionada.estado_vivienda_estimado] ||
-                            seleccionada.estado_vivienda_estimado
-                          : null,
-                      ],
-                      [
-                        'Mascotas',
-                        seleccionada.tiene_mascotas == null
-                          ? null
-                          : seleccionada.tiene_mascotas
-                            ? 'Sí'
-                            : 'No',
-                      ],
-                      [
-                        'Grupos vulnerables',
-                        Array.isArray(seleccionada.vulnerables_estimados) &&
-                        seleccionada.vulnerables_estimados.length
-                          ? seleccionada.vulnerables_estimados
-                              .map((v) => ETIQUETA_VULNERABLE[v] || v)
-                              .join(', ')
-                          : seleccionada.tiene_vulnerables
-                            ? 'Sí'
-                            : 'No',
-                      ],
-                    ].map(([etq, val]) => (
-                      <div key={etq} className="min-w-0">
+                  {Array.isArray(seleccionada.vulnerables_estimados) &&
+                    seleccionada.vulnerables_estimados.length > 0 && (
+                      <div>
                         <span className="block text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                          {etq}
+                          Grupos vulnerables estimados
                         </span>
-                        <span className="mt-0.5 block break-words font-semibold text-slate-800">
-                          {val || 'No indicado'}
-                        </span>
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {seleccionada.vulnerables_estimados.map((v) => (
+                            <span
+                              key={v}
+                              className="rounded-lg bg-sky-50 px-2.5 py-1 text-xs font-bold text-sky-900 ring-1 ring-sky-200"
+                            >
+                              {ETIQUETA_VULNERABLE[v] || v}
+                            </span>
+                          ))}
+                        </div>
                       </div>
-                    ))}
-                  </div>
-
-                  {seleccionada.personas_atrapadas && (
-                    <div className="rounded-xl bg-red-50 p-3 text-xs font-extrabold text-red-800 ring-1 ring-red-200">
-                      Aviso ciudadano de posibles personas atrapadas. Verifica en campo o por contacto directo antes de despachar.
-                    </div>
-                  )}
+                    )}
 
                   {seleccionada.relato && (
                     <div>
-                      <h3 className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                      <span className="block text-[11px] font-bold uppercase tracking-wide text-slate-500">
                         Relato ciudadano
-                      </h3>
-                      <p className="mt-1 break-words rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs italic leading-relaxed text-slate-800 sm:text-sm">
+                      </span>
+                      <p className="mt-1 rounded-xl bg-slate-50 p-3 text-xs italic leading-relaxed text-slate-800 sm:text-sm">
                         “{seleccionada.relato}”
                       </p>
                     </div>
                   )}
 
-                  <div>
-                    <h3 className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                      Evidencia
-                    </h3>
-                    {seleccionada.photo_file_id ||
+                  {(seleccionada.photo_file_id ||
                     seleccionada.video_file_id ||
-                    !('photo_file_id' in seleccionada) ? (
+                    seleccionada.foto_url) && (
+                    <div>
                       <button
                         type="button"
                         onClick={() => setEvidenciaDe(seleccionada)}
-                        className="mt-1.5 inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-purple-50 px-3.5 text-xs font-extrabold text-purple-800 ring-1 ring-purple-200 hover:bg-purple-100 sm:text-sm"
+                        className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-pizarra px-3.5 text-xs font-extrabold text-humo hover:bg-slate-800"
                       >
-                        {seleccionada.video_file_id
-                          ? '🎥 Ver video de evidencia'
-                          : '📷 Ver evidencia'}
+                        📎 Ver evidencia de Telegram
                       </button>
-                    ) : (
-                      <p className="mt-1 text-xs text-slate-600 sm:text-sm">Sin evidencia adjunta.</p>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </article>
               )}
             </section>
