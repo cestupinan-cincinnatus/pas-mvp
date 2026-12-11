@@ -11,6 +11,9 @@ import { guardarFoto, leerFoto, borrarFoto, dataUrlABlob } from './fotosOffline.
 const CLAVE_COLA = 'pas.cola.v1'; // NO se borra al cerrar sesión: son datos pendientes de enviar
 const BUCKET = 'reportes-fotos';
 const MSG_SIN_RED = 'Sin conexión. Inténtalo de nuevo cuando tengas señal.';
+const TAMANO_LOTE = 1000;
+const MAX_FILAS_LOTE = 10000;
+const COOLDOWN_RECARGA_MS = 10000;
 
 // camelCase (JS) -> snake_case (columnas de public.reportes). Solo campos de contenido.
 const CAMPOS = {
@@ -151,12 +154,10 @@ function leerCola() {
     return [];
   }
 }
-// Puede lanzar si el almacenamiento está lleno: el llamador lo maneja.
 const mutarCola = (fn) => localStorage.setItem(CLAVE_COLA, JSON.stringify(fn(leerCola())));
 const quitarDeCola = (clave) => mutarCola((c) => c.filter((i) => i.clave !== clave));
 const marcarError = (clave, error) => mutarCola((c) => c.map((i) => (i.clave === clave ? { ...i, error } : i)));
 
-// Reporte "virtual" para mostrar una creación que aún no llegó al servidor.
 function itemAReporte(i) {
   return {
     id: `tmp-${i.idCliente}`,
@@ -193,12 +194,14 @@ function conParche(r, patch) {
 
 // ---------- Estado del almacén ----------
 const listeners = new Set();
-let usuarioActual = null; // { id, rol }
+let usuarioActual = null;
 let servidor = [];
 let cargando = false;
 let listo = false;
 let errorCarga = '';
 let sincronizando = false;
+let recargaEnCurso = null;
+let ultimaRecargaTs = 0;
 let snapLista = [];
 let snapCola = [];
 let snapEstado = { listo: false, cargando: false, error: '', sincronizando: false, pendientes: 0, rechazadas: 0 };
@@ -259,34 +262,54 @@ async function refrescarUno(id) {
 
 export const refrescarReporte = refrescarUno;
 
-// ---------- Carga desde Supabase ----------
-export async function recargar() {
+// ---------- Carga desde Supabase (deduplicada y con cooldown) ----------
+export async function recargar({ forzar = false } = {}) {
   if (!usuarioActual || sinRed()) return;
+  if (recargaEnCurso) return recargaEnCurso;
+
+  const ahora = Date.now();
+  if (!forzar && listo && ahora - ultimaRecargaTs < COOLDOWN_RECARGA_MS) {
+    return;
+  }
+
   const uid = usuarioActual.id;
-  if (!listo) {
-    cargando = true;
-    emitir();
-  }
-  const filas = [];
-  let fallo = null;
-  for (let desde = 0; desde < 10000; desde += 1000) {
-    const r = await supabase.from('reportes').select('*').order('creado', { ascending: false }).range(desde, desde + 999);
-    if (r.error) {
-      fallo = r;
-      break;
+  recargaEnCurso = (async () => {
+    if (!listo) {
+      cargando = true;
+      emitir();
     }
-    filas.push(...r.data);
-    if (r.data.length < 1000) break;
+    const filas = [];
+    let fallo = null;
+    for (let desde = 0; desde < MAX_FILAS_LOTE; desde += TAMANO_LOTE) {
+      const r = await supabase
+        .from('reportes')
+        .select('*')
+        .order('creado', { ascending: false })
+        .range(desde, desde + TAMANO_LOTE - 1);
+      if (r.error) {
+        fallo = r;
+        break;
+      }
+      filas.push(...r.data);
+      if (r.data.length < TAMANO_LOTE) break;
+    }
+    if (usuarioActual?.id !== uid) return;
+    cargando = false;
+    ultimaRecargaTs = Date.now();
+    const nuevoError = fallo ? mensajeError(fallo.error, fallo.status) : '';
+    const nuevos = fallo ? servidor : filas.map(desdeFila);
+    const cambio = !listo || errorCarga !== nuevoError || JSON.stringify(nuevos) !== JSON.stringify(servidor);
+    listo = true;
+    errorCarga = nuevoError;
+    servidor = nuevos;
+    if (cambio) emitir();
+  })();
+
+  try {
+    await recargaEnCurso;
+  } finally {
+    recargaEnCurso = null;
   }
-  if (usuarioActual?.id !== uid) return;
-  cargando = false;
-  const nuevoError = fallo ? mensajeError(fallo.error, fallo.status) : '';
-  const nuevos = fallo ? servidor : filas.map(desdeFila);
-  const cambio = !listo || errorCarga !== nuevoError || JSON.stringify(nuevos) !== JSON.stringify(servidor);
-  listo = true;
-  errorCarga = nuevoError;
-  servidor = nuevos;
-  if (cambio) emitir();
 }
 
 // ---------- Sincronización de la cola (FIFO) ----------
@@ -300,7 +323,6 @@ async function enviarCrear(item, uid) {
       const { error } = await supabase.storage.from(BUCKET).upload(ruta, blob, { contentType: mime, upsert: false });
       if (!error || /already exists|duplicate/i.test(error.message)) fotoUrl = ruta;
       else if (clasificar(error) === 'red') return { error, status: 0 };
-      // Otro error con la foto: el reporte se envía sin ella para no perderlo.
     }
   }
   const fila = {
@@ -312,7 +334,6 @@ async function enviarCrear(item, uid) {
   };
   let r = await supabase.from('reportes').insert(fila).select().single();
   if (r.error?.code === '23505') {
-    // Ya se había insertado en un intento anterior cuyo envío se cortó: se toma ese registro.
     const previo = await supabase.from('reportes').select('*').eq('id_cliente', item.idCliente).maybeSingle();
     if (previo.data) r = { data: previo.data, error: null };
   }
@@ -325,8 +346,8 @@ async function enviar(item, uid) {
       ? await enviarCrear(item, uid)
       : await supabase.from('reportes').update(aFila(item.patch)).eq('id', item.reporteId).select().single();
   if (r.error) {
-    if (clasificar(r.error, r.status) !== 'rechazo') return 'detener'; // sin red o sesión vencida: se reintenta luego
-    marcarError(item.clave, mensajeError(r.error, r.status)); // se conserva para revisión, no se borra
+    if (clasificar(r.error, r.status) !== 'rechazo') return 'detener';
+    marcarError(item.clave, mensajeError(r.error, r.status));
     return 'seguir';
   }
   quitarDeCola(item.clave);
@@ -340,8 +361,8 @@ export async function sincronizarCola() {
   if (!leerCola().some((i) => i.uid === usuarioActual.id && !i.error)) return;
   sincronizando = true;
   emitir();
+  let enviados = 0;
   try {
-    // Sesión activa y usuario correcto: solo se envían los pendientes de ESTE usuario (creado_por = auth.uid()).
     const { data, error } = await supabase.auth.getUser();
     if (error || !data?.user || data.user.id !== usuarioActual.id) return;
     const uid = data.user.id;
@@ -350,13 +371,18 @@ export async function sincronizarCola() {
     for (let n = 0; n < 500; n += 1) {
       const item = leerCola().find((i) => i.uid === uid && !i.error);
       if (!item) break;
-      if ((await enviar(item, uid)) === 'detener') break;
+      const estadoPaso = await enviar(item, uid);
+      if (estadoPaso === 'detener') break;
+      enviados += 1;
     }
   } finally {
     sincronizando = false;
     emitir();
   }
-  await recargar();
+  // Solo fuerza recarga si no se actualizaron registros en memoria o si había cambios previos
+  if (enviados === 0 && !listo) {
+    await recargar({ forzar: true });
+  }
 }
 
 async function sincronizarYEsperar() {
@@ -373,10 +399,11 @@ export function fijarUsuario(u) {
     listo = false;
     cargando = false;
     errorCarga = '';
+    ultimaRecargaTs = 0;
   }
   emitir();
   if (nuevo && cambioId) {
-    recargar();
+    recargar({ forzar: true });
     sincronizarCola();
   }
 }
@@ -400,7 +427,6 @@ export function iniciarSincronizacion(u) {
 }
 
 // ---------- Operaciones ----------
-/** Crea un reporte: lo guarda en la cola y lo envía en cuanto hay señal. */
 export async function crearReporte(usuario, datos, foto) {
   const uid = usuario?.id;
   if (!uid) return { ok: false, error: 'Sesión no válida. Inicia sesión de nuevo.' };
@@ -424,13 +450,11 @@ export async function crearReporte(usuario, datos, foto) {
 
 export const edicionesRestantes = (r) => Math.max(0, (r.edicionesPermitidas ?? 3) - (r.edicionesRealizadas ?? 0));
 
-/** El admin edita sin límite; el operador solo con la edición habilitada y cupo. */
 export function puedeEditar(r, usuario) {
   if (usuario?.rol === 'admin' || r.pendienteCreacion) return true;
   return r.edicionHabilitada === true && edicionesRestantes(r) > 0;
 }
 
-/** Edita un reporte. Sin señal, se fusiona con la edición pendiente del mismo reporte. */
 export async function editarReporte(usuario, reporte, cambios) {
   const uid = usuario?.id;
   if (!uid) return { ok: false, error: 'Sesión no válida. Inicia sesión de nuevo.' };
@@ -444,7 +468,6 @@ export async function editarReporte(usuario, reporte, cambios) {
   let clave;
   try {
     if (actual.pendienteCreacion) {
-      // Aún no existe en el servidor: se fusiona dentro de la creación pendiente (no gasta cupo).
       clave = actual.idCliente;
       mutarCola((c) => c.map((i) => (i.clave === clave ? { ...i, datos: { ...i.datos, ...patch } } : i)));
     } else {
@@ -467,11 +490,9 @@ export async function editarReporte(usuario, reporte, cambios) {
   return { ok: true, estado: 'en_cola' };
 }
 
-// El operador no puede reabrir un caso atendido; solo el admin.
 export const SIGUIENTE_ESTADO = { pendiente: 'en_atencion', en_atencion: 'atendido', atendido: 'pendiente' };
 export const siguienteEstado = (rol, estado) => (estado === 'atendido' && rol !== 'admin' ? null : SIGUIENTE_ESTADO[estado] || null);
 
-/** Cambia el estado de seguimiento (no gasta ediciones). Requiere señal. Para cerrar (atendido) exige motivoCierre. */
 export async function avanzarEstado(usuario, reporte, motivoCierre = '') {
   if (reporte.pendienteCreacion) return { ok: false, error: 'Este caso aún no se ha sincronizado.' };
   const siguiente = siguienteEstado(usuario?.rol, reporte.estado);
@@ -499,19 +520,14 @@ async function rpc(nombre, args, id) {
   return { ok: true };
 }
 
-/** Operador: pide permiso para editar un reporte bloqueado. Requiere señal. */
 export function solicitarEdicion(id, motivo) {
   const texto = String(motivo || '').trim();
   if (texto.length < 5 || texto.length > 500) return Promise.resolve({ ok: false, error: 'El motivo debe tener entre 5 y 500 caracteres.' });
   return rpc('solicitar_edicion_reporte', { p_id: id, p_motivo: texto }, id);
 }
-/** Admin: habilita 1 edición extra. */
 export const aprobarEdicion = (id) => rpc('aprobar_edicion_reporte', { p_id: id }, id);
-/** Admin: rechaza la solicitud. */
 export const rechazarEdicion = (id) => rpc('rechazar_edicion_reporte', { p_id: id }, id);
 
-// ---------- Cola: revisión manual ----------
-/** Quita de la cola un elemento rechazado por el servidor (decisión del usuario). */
 export function descartarItem(clave) {
   const item = leerCola().find((i) => i.clave === clave && i.error);
   if (!item) return;
@@ -520,7 +536,6 @@ export function descartarItem(clave) {
   emitir();
 }
 
-/** Vuelve a intentar todo lo rechazado. */
 export function reintentarRechazados() {
   const uid = usuarioActual?.id;
   mutarCola((c) => c.map((i) => (i.uid === uid && i.error ? { ...i, error: '' } : i)));
@@ -528,8 +543,6 @@ export function reintentarRechazados() {
   return sincronizarCola();
 }
 
-// ---------- Fotos ----------
-/** URL para mostrar la foto de un reporte (bucket privado: URL firmada de 1 hora). */
 export async function urlFoto(r) {
   try {
     if (r.pendienteCreacion) return r.tieneFotoLocal ? (await leerFoto(r.idCliente))?.dataUrl || null : null;
@@ -541,7 +554,6 @@ export async function urlFoto(r) {
   }
 }
 
-// ---------- Presentación ----------
 export const etiquetaReporte = (r) => r.codigo || `TMP-${String(r.idCliente || r.id).replace(/^tmp-/, '').slice(0, 8).toUpperCase()}`;
 
 export function calcularKpis(lista) {
