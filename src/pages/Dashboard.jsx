@@ -173,20 +173,12 @@ export default function Dashboard() {
               </span>
 
               {esAdmin && (
-                <>
-                  <Link
-                    to="/entidades"
-                    className="inline-flex min-h-[36px] items-center rounded-xl bg-pizarra-700 px-3 text-xs font-bold hover:bg-pizarra-600 sm:text-sm"
-                  >
-                    🏢 Entidades
-                  </Link>
-                  <Link
-                    to="/admin"
-                    className="inline-flex min-h-[36px] items-center rounded-xl bg-pizarra-700 px-3 text-xs font-bold hover:bg-pizarra-600 sm:text-sm"
-                  >
-                    ⚙ Administración
-                  </Link>
-                </>
+                <Link
+                  to="/admin"
+                  className="inline-flex min-h-[36px] items-center rounded-xl bg-pizarra-700 px-3 text-xs font-bold hover:bg-pizarra-600 sm:text-sm"
+                >
+                  ⚙ Administración
+                </Link>
               )}
 
               <button
@@ -223,8 +215,8 @@ export default function Dashboard() {
                 {menuCrearAbierto && (
                   <div
                     role="menu"
-                    aria-label="Opciones para crear"
-                    className="absolute right-0 z-[1100] mt-1.5 w-56 rounded-xl bg-pizarra-700 p-1.5 text-humo shadow-2xl ring-1 ring-white/15"
+                    aria-label="Opciones para crear o registrar"
+                    className="absolute right-0 z-[1100] mt-1.5 w-60 rounded-xl bg-pizarra-700 p-1.5 text-humo shadow-2xl ring-1 ring-white/15"
                   >
                     <Link
                       to="/reportar"
@@ -244,6 +236,17 @@ export default function Dashboard() {
                       <span>🛡</span>
                       <span>Nuevo punto seguro</span>
                     </Link>
+                    {esAdmin && (
+                      <Link
+                        to="/entidades"
+                        role="menuitem"
+                        onClick={() => setMenuCrearAbierto(false)}
+                        className="flex min-h-[42px] items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold text-humo hover:bg-pizarra-600 focus:bg-pizarra-600 focus:outline-none"
+                      >
+                        <span>🏢</span>
+                        <span>Entidades</span>
+                      </Link>
+                    )}
                   </div>
                 )}
               </div>
@@ -253,13 +256,6 @@ export default function Dashboard() {
                 className="btn-claro flex-1 !min-h-[44px] !px-3 !text-sm sm:flex-initial sm:!min-h-[50px]"
               >
                 Pre-alertas ({preAlertas.length})
-              </Link>
-
-              <Link
-                to="/comunidad"
-                className="btn-claro flex-1 !min-h-[44px] !px-3 !text-sm sm:flex-initial sm:!min-h-[50px]"
-              >
-                Hub Ciudadano
               </Link>
 
               <button
@@ -450,5 +446,5 @@ export default function Dashboard() {
       )}
     </div>
   );
-}
+}}
 
