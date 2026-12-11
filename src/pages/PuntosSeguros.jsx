@@ -11,6 +11,7 @@ import {
   usePuntosSeguros,
 } from '../lib/puntosSeguros.js';
 import { LogoPAS, NombrePAS } from '../components/Marca.jsx';
+import MiniMapa from '../components/MiniMapa.jsx';
 
 const FORM_INICIAL = {
   nombre: '',
@@ -34,6 +35,7 @@ export default function PuntosSeguros() {
   const [ocupadoId, setOcupadoId] = useState(null);
   const [mensaje, setMensaje] = useState(null);
   const [ubicando, setUbicando] = useState(false);
+  const [mostrarMapa, setMostrarMapa] = useState(false);
 
   const cambiar = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -57,6 +59,9 @@ export default function PuntosSeguros() {
       contacto: punto.contacto || '',
       horario: punto.horario || '',
     });
+    if (Number.isFinite(Number(punto.lat)) && Number.isFinite(Number(punto.lon))) {
+      setMostrarMapa(true);
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -81,6 +86,15 @@ export default function PuntosSeguros() {
       },
       { enableHighAccuracy: true, timeout: 8000 }
     );
+  };
+
+  const elegirCoordenadaEnMapa = (coords) => {
+    if (!Array.isArray(coords) || coords.length < 2) return;
+    setForm((f) => ({
+      ...f,
+      lat: Number(coords[0]).toFixed(6),
+      lon: Number(coords[1]).toFixed(6),
+    }));
   };
 
   const enviar = async (e) => {
@@ -144,6 +158,13 @@ export default function PuntosSeguros() {
       setOcupadoId(null);
     }
   };
+
+  const latNum = Number(form.lat);
+  const lonNum = Number(form.lon);
+  const posActual =
+    form.lat !== '' && form.lon !== '' && Number.isFinite(latNum) && Number.isFinite(lonNum)
+      ? [latNum, lonNum]
+      : null;
 
   return (
     <div className="min-h-dvh bg-humo text-pizarra">
@@ -235,16 +256,25 @@ export default function PuntosSeguros() {
             </div>
 
             <div>
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-bold uppercase text-slate-600">Coordenadas *</label>
-                <button
-                  type="button"
-                  onClick={usarUbicacionActual}
-                  disabled={ubicando}
-                  className="text-xs font-bold text-cian hover:underline"
-                >
-                  {ubicando ? 'Obteniendo GPS…' : '📍 Usar mi ubicación'}
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={usarUbicacionActual}
+                    disabled={ubicando}
+                    className="text-xs font-bold text-cian hover:underline"
+                  >
+                    {ubicando ? 'Obteniendo GPS…' : '📍 Usar mi ubicación'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMostrarMapa((v) => !v)}
+                    className="text-xs font-bold text-slate-700 hover:underline"
+                  >
+                    {mostrarMapa ? 'Ocultar mapa' : '🗺 Elegir en mapa'}
+                  </button>
+                </div>
               </div>
               <div className="mt-1 grid grid-cols-2 gap-2">
                 <input
@@ -266,6 +296,16 @@ export default function PuntosSeguros() {
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
+
+              {mostrarMapa && (
+                <div className="mt-2">
+                  <MiniMapa
+                    posicion={posActual}
+                    onElegir={elegirCoordenadaEnMapa}
+                    titulo="Ubicación del punto seguro"
+                  />
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2">
