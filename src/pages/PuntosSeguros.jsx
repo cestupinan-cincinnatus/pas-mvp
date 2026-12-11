@@ -179,7 +179,7 @@ export default function PuntosSeguros() {
             )}
           </div>
           <p className="mt-1 text-sm text-slate-600">
-            Habilita albergues o centros de acopio coordinados con fundaciones y autoridades.
+            Habilita albergues, centros de acopio, brigadas médicas o entrega de alimentos y medicinas.
           </p>
 
           <form onSubmit={enviar} className="mt-4 space-y-3">
@@ -202,9 +202,11 @@ export default function PuntosSeguros() {
                   onChange={(e) => cambiar('tipo', e.target.value)}
                   className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 >
-                  <option value="albergue">Albergue</option>
+                  <option value="albergue">Albergue temporal</option>
                   <option value="acopio">Centro de acopio</option>
                   <option value="ambos">Albergue y acopio</option>
+                  <option value="brigada_medica">Brigada médica</option>
+                  <option value="entrega_insumos">Entrega de alimentos y medicinas</option>
                 </select>
               </div>
               <div>
