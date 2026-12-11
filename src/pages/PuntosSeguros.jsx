@@ -3,8 +3,10 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../lib/auth.js';
 import { CANTONES_LISTA } from '../lib/cantones.js';
 import {
+  actualizarPuntoSeguro,
   crearPuntoSeguro,
   desactivarPuntoSeguro,
+  eliminarPuntoSeguro,
   ETIQUETA_TIPO_PUNTO,
   usePuntosSeguros,
 } from '../lib/puntosSeguros.js';
@@ -27,11 +29,36 @@ export default function PuntosSeguros() {
   const { usuario } = useAuth();
   const puntos = usePuntosSeguros();
   const [form, setForm] = useState(FORM_INICIAL);
+  const [editandoId, setEditandoId] = useState(null);
   const [guardando, setGuardando] = useState(false);
+  const [ocupadoId, setOcupadoId] = useState(null);
   const [mensaje, setMensaje] = useState(null);
   const [ubicando, setUbicando] = useState(false);
 
   const cambiar = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+
+  const cancelarEdicion = () => {
+    setEditandoId(null);
+    setForm(FORM_INICIAL);
+  };
+
+  const iniciarEdicion = (punto) => {
+    setMensaje(null);
+    setEditandoId(punto.id);
+    setForm({
+      nombre: punto.nombre || '',
+      tipo: punto.tipo || 'albergue',
+      canton: punto.canton || 'Guayaquil',
+      sector: punto.sector || '',
+      lat: punto.lat ?? '',
+      lon: punto.lon ?? '',
+      capacidad: punto.capacidad ?? '',
+      organizacion: punto.organizacion || '',
+      contacto: punto.contacto || '',
+      horario: punto.horario || '',
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const usarUbicacionActual = () => {
     if (!navigator.geolocation) {
@@ -61,26 +88,60 @@ export default function PuntosSeguros() {
     setMensaje(null);
     setGuardando(true);
     try {
-      const res = await crearPuntoSeguro(form, usuario);
-      setForm(FORM_INICIAL);
-      setMensaje({
-        tipo: 'ok',
-        texto: res.offline
-          ? 'Punto seguro guardado en cola local. Se subirá automáticamente cuando vuelva la señal.'
-          : 'Punto seguro publicado en el mapa del Dashboard y Hub Ciudadano.',
-      });
+      if (editandoId) {
+        const res = await actualizarPuntoSeguro(editandoId, form, usuario);
+        cancelarEdicion();
+        setMensaje({
+          tipo: 'ok',
+          texto: res.offline
+            ? 'Punto seguro actualizado en cola local.'
+            : 'Punto seguro actualizado correctamente.',
+        });
+      } else {
+        const res = await crearPuntoSeguro(form, usuario);
+        setForm(FORM_INICIAL);
+        setMensaje({
+          tipo: 'ok',
+          texto: res.offline
+            ? 'Punto seguro guardado en cola local. Se subirá automáticamente cuando vuelva la señal.'
+            : 'Punto seguro guardado en Supabase y visible en el mapa.',
+        });
+      }
     } catch (err) {
-      setMensaje({ tipo: 'error', texto: err?.message || 'No se pudo registrar el punto seguro.' });
+      setMensaje({ tipo: 'error', texto: err?.message || 'No se pudo guardar el punto seguro.' });
     } finally {
       setGuardando(false);
     }
   };
 
   const darDeBaja = async (id) => {
+    setMensaje(null);
+    setOcupadoId(id);
     try {
       await desactivarPuntoSeguro(id);
+      if (editandoId === id) cancelarEdicion();
+      setMensaje({ tipo: 'ok', texto: 'Punto seguro cerrado (desactivado).' });
     } catch (err) {
       setMensaje({ tipo: 'error', texto: err?.message || 'No tienes permiso para desactivar este punto.' });
+    } finally {
+      setOcupadoId(null);
+    }
+  };
+
+  const borrarDefinitivo = async (punto) => {
+    if (!window.confirm(`¿Eliminar definitivamente "${punto.nombre}"? Esta acción no se puede deshacer.`)) {
+      return;
+    }
+    setMensaje(null);
+    setOcupadoId(punto.id);
+    try {
+      await eliminarPuntoSeguro(punto.id);
+      if (editandoId === punto.id) cancelarEdicion();
+      setMensaje({ tipo: 'ok', texto: 'Punto seguro eliminado definitivamente.' });
+    } catch (err) {
+      setMensaje({ tipo: 'error', texto: err?.message || 'No se pudo eliminar el punto seguro.' });
+    } finally {
+      setOcupadoId(null);
     }
   };
 
@@ -103,7 +164,20 @@ export default function PuntosSeguros() {
 
       <main className="mx-auto grid max-w-5xl gap-6 p-4 lg:grid-cols-5">
         <section className="rounded-2xl bg-white p-5 shadow ring-1 ring-slate-200 lg:col-span-2">
-          <h1 className="text-xl font-black">Registrar punto seguro</h1>
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="text-xl font-black">
+              {editandoId ? 'Editar punto seguro' : 'Registrar punto seguro'}
+            </h1>
+            {editandoId && (
+              <button
+                type="button"
+                onClick={cancelarEdicion}
+                className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600 hover:bg-slate-200"
+              >
+                Cancelar
+              </button>
+            )}
+          </div>
           <p className="mt-1 text-sm text-slate-600">
             Habilita albergues o centros de acopio coordinados con fundaciones y autoridades.
           </p>
@@ -198,6 +272,7 @@ export default function PuntosSeguros() {
                 <input
                   type="number"
                   min="0"
+                  max="50000"
                   value={form.capacidad}
                   onChange={(e) => cambiar('capacidad', e.target.value)}
                   placeholder="Ej. 200"
@@ -246,7 +321,11 @@ export default function PuntosSeguros() {
             )}
 
             <button type="submit" disabled={guardando} className="btn-primario w-full !min-h-[44px] !text-sm">
-              {guardando ? 'Guardando…' : 'Guardar punto seguro'}
+              {guardando
+                ? 'Guardando…'
+                : editandoId
+                  ? 'Guardar cambios'
+                  : 'Guardar punto seguro'}
             </button>
           </form>
         </section>
@@ -259,7 +338,8 @@ export default function PuntosSeguros() {
 
           <div className="space-y-2.5">
             {puntos.map((p) => {
-              const puedeCerrar = !p.esDemo && (usuario?.rol === 'admin' || p.creado_por === usuario?.id);
+              const esGestionable = !p.esDemo && (usuario?.rol === 'admin' || p.creado_por === usuario?.id);
+              const ocupado = ocupadoId === p.id;
               return (
                 <article key={p.id} className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
                   <div className="flex flex-wrap items-start justify-between gap-2">
@@ -291,14 +371,33 @@ export default function PuntosSeguros() {
                       </div>
                     </div>
 
-                    {puedeCerrar && (
-                      <button
-                        type="button"
-                        onClick={() => darDeBaja(p.id)}
-                        className="rounded-xl bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"
-                      >
-                        Cerrar punto
-                      </button>
+                    {esGestionable && (
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          disabled={ocupado}
+                          onClick={() => iniciarEdicion(p)}
+                          className="rounded-xl bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-700 hover:bg-sky-100 disabled:opacity-50"
+                        >
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={ocupado}
+                          onClick={() => darDeBaja(p.id)}
+                          className="rounded-xl bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                        >
+                          Cerrar punto
+                        </button>
+                        <button
+                          type="button"
+                          disabled={ocupado}
+                          onClick={() => borrarDefinitivo(p)}
+                          className="rounded-xl bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                        >
+                          Eliminar
+                        </button>
+                      </div>
                     )}
                   </div>
                 </article>
