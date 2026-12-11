@@ -5,7 +5,7 @@ import react from '@vitejs/plugin-react';
 // En producción, la app intenta fetch directo y, si falla, usa la simulación de respaldo.
 export default defineConfig({
   plugins: [react()],
-  base: './',
+  base: '/',
   server: {
     proxy: {
       '/proxy-inamhi': {
