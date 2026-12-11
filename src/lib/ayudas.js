@@ -14,6 +14,37 @@ export const TIPOS_AYUDA = {
   otro: 'Otro',
 };
 
+// Lista cerrada: así los informes pueden sumar (2 kg + 3 kg) sin textos distintos.
+export const UNIDADES = {
+  unidad: 'unidades',
+  kg: 'kg',
+  lb: 'libras',
+  g: 'gramos',
+  l: 'litros',
+  ml: 'ml',
+  galon: 'galones',
+  botella: 'botellas',
+  botellon: 'botellones',
+  paquete: 'paquetes',
+  funda: 'fundas',
+  caja: 'cajas',
+  lata: 'latas',
+  saco: 'sacos',
+  kit: 'kits',
+  par: 'pares',
+};
+
+// Atajos para llenar rápido: [producto, unidad por defecto]
+export const SUGERENCIAS = {
+  alimentos: [['Arroz', 'kg'], ['Tallarines', 'paquete'], ['Atún', 'lata'], ['Aceite', 'botella'], ['Azúcar', 'kg'], ['Menestras', 'kg'], ['Kit de alimentos', 'kit']],
+  agua: [['Agua embotellada', 'botellon'], ['Agua en botellas', 'botella'], ['Agua potable', 'l']],
+  abrigo: [['Cobijas', 'unidad'], ['Colchonetas', 'unidad'], ['Ropa', 'funda'], ['Carpas / plásticos', 'unidad']],
+  salud: [['Botiquín', 'kit'], ['Suero oral', 'unidad'], ['Mascarillas', 'caja'], ['Medicinas', 'caja']],
+  higiene: [['Kit de higiene', 'kit'], ['Jabón', 'unidad'], ['Papel higiénico', 'paquete'], ['Cloro', 'botella']],
+  evacuacion: [['Traslado de personas', 'unidad'], ['Traslado de enseres', 'unidad']],
+  otro: [],
+};
+
 function mensajeError(error, status) {
   const msg = String(error?.message || '');
   const code = String(error?.code || '');
@@ -33,16 +64,18 @@ function mensajeError(error, status) {
   if (/row-level security|permission denied/i.test(msg)) {
     return 'No tienes permiso para registrar entregas en este caso.';
   }
-  if (code === '23514') return 'Los datos de la entrega no son válidos.';
+  if (code === '23514') return msg && !/violates check/i.test(msg) ? msg : 'Los datos de la entrega no son válidos.';
   return msg || 'No se pudo completar la operación.';
 }
 
-/** Entregas de ayuda de un reporte (más recientes primero). */
+/** Entregas de ayuda de un reporte (más recientes primero), con sus productos. */
 export async function listarAyudas(reporteId) {
   if (sinRed()) return { ok: false, error: MSG_SIN_RED, ayudas: [] };
   const { data, error, status } = await supabase
     .from('ayudas')
-    .select('id, tipo_ayuda, detalle, beneficiarios, observaciones, entregado_en, entidad_id, entidades_ayuda(nombre, tipo)')
+    .select(
+      'id, detalle, beneficiarios, observaciones, entregado_en, entidad_id, entidades_ayuda(nombre, tipo), ayuda_items(id, categoria, producto, cantidad, unidad, presentacion)'
+    )
     .eq('reporte_id', reporteId)
     .order('entregado_en', { ascending: false });
 
@@ -52,7 +85,6 @@ export async function listarAyudas(reporteId) {
     ok: true,
     ayudas: (data || []).map((a) => ({
       id: a.id,
-      tipoAyuda: a.tipo_ayuda,
       detalle: a.detalle,
       beneficiarios: a.beneficiarios,
       observaciones: a.observaciones,
@@ -60,11 +92,55 @@ export async function listarAyudas(reporteId) {
       entidadId: a.entidad_id,
       entidad: a.entidades_ayuda?.nombre || '—',
       entidadTipo: a.entidades_ayuda?.tipo || null,
+      items: (a.ayuda_items || []).map((i) => ({
+        id: i.id,
+        categoria: i.categoria,
+        producto: i.producto,
+        cantidad: Number(i.cantidad),
+        unidad: i.unidad,
+        presentacion: i.presentacion,
+      })),
     })),
   };
 }
 
-/** Registra una entrega de ayuda. El trigger SQL pasa el reporte a "en_atencion" si estaba pendiente. */
+/** Limpia y valida una lista de productos del formulario. Devuelve { items } o { error }. */
+export function normalizarItems(lista) {
+  const items = [];
+  for (const it of lista || []) {
+    const producto = String(it.producto || '').trim().replace(/\s+/g, ' ');
+    const textoCant = String(it.cantidad ?? '').trim().replace(',', '.');
+    const vacia = !producto && !textoCant;
+    if (vacia) continue; // fila en blanco: se ignora
+    const cantidad = Number(textoCant);
+    const presentacion = String(it.presentacion || '').trim();
+    if (producto.length < 2 || producto.length > 100) {
+      return { error: 'Cada producto necesita un nombre (2 a 100 caracteres).' };
+    }
+    if (!textoCant || !Number.isFinite(cantidad) || cantidad <= 0 || cantidad > 1000000) {
+      return { error: `Indica una cantidad válida para «${producto}».` };
+    }
+    if (!UNIDADES[it.unidad]) return { error: `Elige la unidad de «${producto}».` };
+    if (!TIPOS_AYUDA[it.categoria]) return { error: `Elige la categoría de «${producto}».` };
+    if (presentacion.length > 60) return { error: 'La presentación admite hasta 60 caracteres.' };
+    items.push({
+      categoria: it.categoria,
+      producto,
+      cantidad: Math.round(cantidad * 100) / 100,
+      unidad: it.unidad,
+      presentacion: presentacion || null,
+    });
+  }
+  if (items.length === 0) return { error: 'Añade al menos un producto con su cantidad.' };
+  if (items.length > 30) return { error: 'Máximo 30 productos por entrega.' };
+  return { items };
+}
+
+/**
+ * Registra una entrega con sus productos (todo o nada).
+ * El trigger SQL pasa el reporte a "en_atencion" si estaba pendiente.
+ * d = { entidadId, entregadoEn, beneficiarios, observaciones, items: [{ categoria, producto, cantidad, unidad, presentacion }] }
+ */
 export async function registrarAyuda(reporte, d) {
   if (reporte.pendienteCreacion) {
     return { ok: false, error: 'Este caso aún no se ha sincronizado.' };
@@ -73,15 +149,12 @@ export async function registrarAyuda(reporte, d) {
     return { ok: false, error: 'El reporte está cerrado: un administrador debe reabrirlo.' };
   }
 
-  const detalle = String(d.detalle || '').trim();
   const obs = String(d.observaciones || '').trim();
   const benef = d.beneficiarios === '' || d.beneficiarios == null ? null : Number(d.beneficiarios);
 
   if (!d.entidadId) return { ok: false, error: 'Elige quién prestó la ayuda.' };
-  if (!TIPOS_AYUDA[d.tipoAyuda]) return { ok: false, error: 'Elige el tipo de ayuda.' };
-  if (detalle.length < 3 || detalle.length > 500) {
-    return { ok: false, error: 'El detalle debe tener entre 3 y 500 caracteres.' };
-  }
+  const n = normalizarItems(d.items);
+  if (n.error) return { ok: false, error: n.error };
   if (benef !== null && (!Number.isInteger(benef) || benef < 0)) {
     return { ok: false, error: 'Los beneficiarios deben ser un número entero.' };
   }
@@ -90,21 +163,20 @@ export async function registrarAyuda(reporte, d) {
   }
   if (sinRed()) return { ok: false, error: MSG_SIN_RED };
 
-  const fila = {
-    reporte_id: reporte.id,
-    entidad_id: Number(d.entidadId),
-    tipo_ayuda: d.tipoAyuda,
-    detalle,
-    beneficiarios: benef,
-    observaciones: obs || null,
-  };
-
+  let entregadoEn = null;
   if (d.entregadoEn) {
     const t = new Date(d.entregadoEn);
-    if (!Number.isNaN(t.getTime())) fila.entregado_en = t.toISOString();
+    if (!Number.isNaN(t.getTime())) entregadoEn = t.toISOString();
   }
 
-  const { error, status } = await supabase.from('ayudas').insert(fila);
+  const { error, status } = await supabase.rpc('registrar_entrega', {
+    p_reporte_id: reporte.id,
+    p_entidad_id: Number(d.entidadId),
+    p_entregado_en: entregadoEn,
+    p_beneficiarios: benef,
+    p_observaciones: obs || null,
+    p_items: n.items,
+  });
   if (error) return { ok: false, error: mensajeError(error, status) };
 
   await refrescarReporte(reporte.id);
