@@ -12,7 +12,7 @@ export const ETIQUETA_ESTADO_PRE_ALERTA = {
 
 // Las pre-alertas traen datos personales (cédula, teléfono): NO se guardan en el navegador.
 try {
-  localStorage.removeItem(CLAVE_CACHE_PRE_ALERTAS); // limpia la copia de versiones anteriores
+  localStorage.removeItem(CLAVE_CACHE_PRE_ALERTAS);
 } catch {
   /* sin acceso a localStorage */
 }
@@ -23,6 +23,13 @@ let snapshot = [];
 function emitir(nuevaLista) {
   snapshot = Array.isArray(nuevaLista) ? nuevaLista : [];
   suscriptores.forEach((fn) => fn(snapshot));
+}
+
+export function puedeRevertirPreAlerta(preAlerta, usuario) {
+  if (!preAlerta || preAlerta.estado !== 'descartada' || !usuario?.id) {
+    return false;
+  }
+  return usuario.rol === 'admin' || preAlerta.revisado_por === usuario.id;
 }
 
 /** Llamar al cerrar sesión para no dejar datos personales en memoria. */
@@ -97,9 +104,20 @@ export async function descartarPreAlerta(id, motivo, usuario = null) {
   return data;
 }
 
-/** Revierte una pre-alerta descartada a pendiente_revision limpiando el descarte. */
-export async function revertirPreAlertaAPendiente(id) {
-  const { data, error } = await supabase
+/** Revierte una pre-alerta descartada a pendiente_revision (solo admin o quien la descartó). */
+export async function revertirPreAlertaAPendiente(id, usuario = null, preAlertaActual = null) {
+  if (!usuario?.id) {
+    throw new Error('Debes tener una sesión activa para restablecer una pre-alerta.');
+  }
+
+  const registro = preAlertaActual || snapshot.find((x) => x.id === id) || null;
+  if (registro && !puedeRevertirPreAlerta(registro, usuario)) {
+    throw new Error(
+      'Solo el administrador o el operador que descartó esta pre-alerta puede restablecerla.'
+    );
+  }
+
+  let query = supabase
     .from('pre_alertas')
     .update({
       estado: 'pendiente_revision',
@@ -108,9 +126,13 @@ export async function revertirPreAlertaAPendiente(id) {
       revisado_en: null,
     })
     .eq('id', id)
-    .eq('estado', 'descartada')
-    .select()
-    .single();
+    .eq('estado', 'descartada');
+
+  if (usuario.rol !== 'admin') {
+    query = query.eq('revisado_por', usuario.id);
+  }
+
+  const { data, error } = await query.select().single();
 
   if (error) throw error;
   await cargarPreAlertas({ incluirCerradas: true });
@@ -147,7 +169,9 @@ export async function confirmarPreAlertaComoReporte(preAlerta, datosTriaje, usua
     sector: String(datosTriaje.sector ?? preAlerta.sector ?? '').trim(),
     lat: Number(datosTriaje.lat ?? preAlerta.lat),
     lon: Number(datosTriaje.lon ?? preAlerta.lon),
-    contacto: String(datosTriaje.contacto ?? preAlerta.contacto ?? preAlerta.telegram_usuario ?? 'Vecino Telegram').trim(),
+    contacto: String(
+      datosTriaje.contacto ?? preAlerta.contacto ?? preAlerta.telegram_usuario ?? 'Vecino Telegram'
+    ).trim(),
     telefono: String(datosTriaje.telefono ?? preAlerta.telefono ?? 'Sin teléfono').trim(),
     personas,
     nivel_agua: datosTriaje.nivel_agua ?? preAlerta.nivel_agua_estimado ?? 'patio_calle',
@@ -158,7 +182,6 @@ export async function confirmarPreAlertaComoReporte(preAlerta, datosTriaje, usua
       : preAlerta.vulnerables_estimados || [],
     prioridad: datosTriaje.prioridad ?? preAlerta.prioridad_sugerida ?? 'amarillo',
     estado: 'pendiente',
-    // La evidencia de Telegram se queda en pre_alertas (se enlaza por reporte_id); no se copia al bucket.
     foto_url: null,
     observaciones:
       typeof datosTriaje.observaciones === 'string' && datosTriaje.observaciones.trim()
