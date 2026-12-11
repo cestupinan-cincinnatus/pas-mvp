@@ -244,7 +244,7 @@ export default function Dashboard() {
                         className="flex min-h-[42px] items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold text-humo hover:bg-pizarra-600 focus:bg-pizarra-600 focus:outline-none"
                       >
                         <span>🏢</span>
-                        <span>Entidades</span>
+                        <span>Nueva Entidad</span>
                       </Link>
                     )}
                   </div>
