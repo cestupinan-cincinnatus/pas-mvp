@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { InsigniaPrioridad } from './Marca.jsx';
 import { META_PRIORIDAD } from '../lib/prioridad.js';
@@ -12,6 +12,8 @@ import {
 } from '../lib/reportes.js';
 import { CANTONES_OPCIONES } from '../lib/cantones.js';
 import { obtenerParroquiasCanton } from '../lib/parroquiasGuayaquil.js';
+
+const TAMANO_PAGINA = 10;
 
 const FILTROS_ESTADO = [
   ['todos', 'Todos'],
@@ -54,8 +56,9 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
   const [filtroCanton, setFiltroCanton] = useState('todos');
   const [filtroParroquia, setFiltroParroquia] = useState('todas');
   const [busqueda, setBusqueda] = useState('');
+  const [paginaActual, setPaginaActual] = useState(1);
   const [aviso, setAviso] = useState('');
-  const [cerrando, setCerrando] = useState(null); // reporte que se va a cerrar
+  const [cerrando, setCerrando] = useState(null);
   const [motivo, setMotivo] = useState('');
   const [guardando, setGuardando] = useState(false);
 
@@ -92,9 +95,26 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
     return ordenarPorGravedad(filtrada).sort((a, b) => (a.estado === 'atendido') - (b.estado === 'atendido'));
   }, [reportes, filtroEstado, filtroSemaforo, filtroCanton, filtroParroquia, busqueda]);
 
+  const totalPaginas = Math.max(1, Math.ceil(lista.length / TAMANO_PAGINA));
+
+  useEffect(() => {
+    setPaginaActual(1);
+  }, [filtroEstado, filtroSemaforo, filtroCanton, filtroParroquia, busqueda]);
+
+  useEffect(() => {
+    if (paginaActual > totalPaginas) {
+      setPaginaActual(totalPaginas);
+    }
+  }, [paginaActual, totalPaginas]);
+
+  const inicioIdx = (paginaActual - 1) * TAMANO_PAGINA;
+  const paginaLista = useMemo(
+    () => lista.slice(inicioIdx, inicioIdx + TAMANO_PAGINA),
+    [lista, inicioIdx]
+  );
+
   const alAvanzar = async (r) => {
     setAviso('');
-    // Cerrar el caso exige un motivo: se pide en un cuadro antes de enviar.
     if (siguienteEstado(usuario?.rol, r.estado) === 'atendido') {
       setMotivo('');
       setCerrando(r);
@@ -129,7 +149,11 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
           <h2 className="text-lg font-black">
             {usuario?.rol === 'admin' ? 'Todos los reportes' : 'Mis reportes'}
           </h2>
-          <span className="text-xs text-slate-400">{lista.length} de {reportes.length} casos</span>
+          <span className="text-xs text-slate-400">
+            {lista.length > 0
+              ? `${inicioIdx + 1}–${Math.min(inicioIdx + TAMANO_PAGINA, lista.length)} de ${lista.length}`
+              : `0 de ${reportes.length} casos`}
+          </span>
         </div>
 
         <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Filtrar por estado">
@@ -224,7 +248,7 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
             No hay reportes con estos filtros.
           </li>
         )}
-        {lista.map((r) => {
+        {paginaLista.map((r) => {
           const meta = META_PRIORIDAD[r.prioridad] || META_PRIORIDAD.verde;
           const acc = ACCION[r.estado];
           const puedeAvanzar = Boolean(siguienteEstado(usuario?.rol, r.estado)) && !r.pendienteCreacion;
@@ -329,6 +353,33 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
           );
         })}
       </ul>
+
+      {totalPaginas > 1 && (
+        <nav
+          aria-label="Paginación de reportes"
+          className="flex items-center justify-between gap-2 border-t border-white/10 bg-pizarra px-3 py-2 text-xs"
+        >
+          <button
+            type="button"
+            disabled={paginaActual <= 1}
+            onClick={() => setPaginaActual((p) => Math.max(1, p - 1))}
+            className="min-h-[36px] rounded-lg bg-pizarra-700 px-3 font-extrabold text-humo hover:bg-pizarra-600 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            ← Anterior
+          </button>
+          <span className="font-bold text-slate-300 tabular-nums">
+            Pág. {paginaActual} / {totalPaginas}
+          </span>
+          <button
+            type="button"
+            disabled={paginaActual >= totalPaginas}
+            onClick={() => setPaginaActual((p) => Math.min(totalPaginas, p + 1))}
+            className="min-h-[36px] rounded-lg bg-pizarra-700 px-3 font-extrabold text-humo hover:bg-pizarra-600 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Siguiente →
+          </button>
+        </nav>
+      )}
 
       {cerrando && (
         <div
