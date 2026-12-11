@@ -1,8 +1,3 @@
-import { useEffect, useRef } from 'react';
-import L from 'leaflet';
-import { MAPA_INICIAL } from '../lib/config.js';
-import { nombreCanton } from '../lib/cantones.js';
-import { dibujarLluvia } from './capaLluvia.js';
 import { META_PRIORIDAD } from '../lib/prioridad.js';
 import { ETIQUETA_AGUA, ETIQUETA_ESTADO, ETIQUETA_VIVIENDA, ETIQUETA_VULNERABLE } from '../lib/reportes.js';
 import { ETIQUETA_TIPO_PUNTO } from '../lib/puntosSeguros.js';
@@ -17,7 +12,7 @@ const esc = (s) =>
   }[c]));
 
 function iconoPin(prioridad, atendido) {
-  const color = META_PRIORIDAD[prioridad].color;
+  const color = META_PRIORIDAD[prioridad]?.color || META_PRIORIDAD.verde.color;
   return L.divIcon({
     className: '',
     html: `<div class="pas-pin ${prioridad === 'rojo' && !atendido ? 'pas-pin-pulso' : ''}" style="background:${color};opacity:${atendido ? 0.45 : 1}"></div>`,
@@ -84,25 +79,45 @@ function popupPreAlerta(pa) {
 }
 
 export function popupReporte(r) {
-  const meta = META_PRIORIDAD[r.prioridad];
+  const meta = META_PRIORIDAD[r.prioridad] || META_PRIORIDAD.verde;
   const vul = (r.vulnerables || []).map((v) => ETIQUETA_VULNERABLE[v]).join(', ') || 'Ninguno';
   return `
     <div style="min-width:210px;font-family:inherit">
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
         <span style="background:${meta.color};color:#fff;font-weight:800;font-size:11px;padding:2px 8px;border-radius:999px">${meta.etiqueta}</span>
-        <strong style="font-size:13px">${esc(r.id)}</strong>
+        <strong style="font-size:13px">${esc(r.codigo || r.id)}</strong>
       </div>
       <div style="font-size:13px;line-height:1.45">
         <b>${esc(r.canton)}</b> · ${esc(r.sector)}<br/>
         ${esc(r.contacto)} · <a href="tel:${esc(r.telefono)}">${esc(r.telefono)}</a><br/>
         Personas afectadas: <b>${esc(r.personas)}</b><br/>
-        Agua: ${esc(ETIQUETA_AGUA[r.nivelAgua])}<br/>
-        Vivienda: ${esc(ETIQUETA_VIVIENDA[r.estadoVivienda])}${r.personasAtrapadas ? ' · <b style="color:#DC2626">Personas atrapadas</b>' : ''}<br/>
+        Agua: ${esc(ETIQUETA_AGUA[r.nivelAgua] || r.nivelAgua)}<br/>
+        Vivienda: ${esc(ETIQUETA_VIVIENDA[r.estadoVivienda] || r.estadoVivienda)}${r.personasAtrapadas ? ' · <b style="color:#DC2626">Personas atrapadas</b>' : ''}<br/>
         Vulnerables: ${esc(vul)}<br/>
-        Estado: <b>${esc(ETIQUETA_ESTADO[r.estado])}</b>
+        Estado: <b>${esc(ETIQUETA_ESTADO[r.estado] || r.estado)}</b>
       </div>
       ${r.foto ? `<img src="${r.foto}" alt="Evidencia" style="margin-top:6px;width:100%;border-radius:6px"/>` : ''}
     </div>`;
+}
+
+function huellaReporte(r) {
+  return [
+    r.lat,
+    r.lon,
+    r.prioridad,
+    r.estado,
+    r.codigo || '',
+    r.canton || '',
+    r.sector || '',
+    r.contacto || '',
+    r.telefono || '',
+    r.personas ?? '',
+    r.nivelAgua || '',
+    r.estadoVivienda || '',
+    r.personasAtrapadas ? 1 : 0,
+    (r.vulnerables || []).join(','),
+    r.foto || '',
+  ].join('|');
 }
 
 export default function MapaMonitoreo({
@@ -122,7 +137,13 @@ export default function MapaMonitoreo({
   const mapa = useRef(null);
   const grupos = useRef({});
   const renderer = useRef(null);
-  const marcadores = useRef({});
+  const marcadores = useRef(new Map()); // id -> { marker, huella }
+  const reportesRef = useRef(reportes);
+  const onSeleccionRef = useRef(onSeleccion);
+  const popupTimerRef = useRef(null);
+
+  reportesRef.current = reportes;
+  onSeleccionRef.current = onSeleccion;
 
   useEffect(() => {
     const m = L.map(contenedor.current, { preferCanvas: true, zoomControl: true }).setView(
@@ -162,8 +183,10 @@ export default function MapaMonitoreo({
     return () => {
       clearTimeout(t1);
       clearTimeout(t2);
+      if (popupTimerRef.current) clearTimeout(popupTimerRef.current);
       window.removeEventListener('resize', refrescarTamano);
       observer?.disconnect();
+      marcadores.current.clear();
       m.remove();
       mapa.current = null;
     };
@@ -248,29 +271,57 @@ export default function MapaMonitoreo({
   useEffect(() => {
     const g = grupos.current.reportes;
     if (!g) return;
-    g.clearLayers();
-    marcadores.current = {};
-    reportes.forEach((r) => {
-      const mk = L.marker([r.lat, r.lon], { icon: iconoPin(r.prioridad, r.estado === 'atendido'), riseOnHover: true })
-        .bindPopup(popupReporte(r))
-        .on('click', () => onSeleccion && onSeleccion(r.id))
-        .addTo(g);
-      marcadores.current[r.id] = mk;
+
+    const vigentes = new Set();
+    (reportes || []).forEach((r) => {
+      const lat = Number(r.lat);
+      const lon = Number(r.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+
+      vigentes.add(r.id);
+      const nuevaHuella = huellaReporte(r);
+      const entrada = marcadores.current.get(r.id);
+
+      if (!entrada) {
+        const mk = L.marker([lat, lon], {
+          icon: iconoPin(r.prioridad, r.estado === 'atendido'),
+          riseOnHover: true,
+        })
+          .bindPopup(popupReporte(r))
+          .on('click', () => onSeleccionRef.current && onSeleccionRef.current(r.id))
+          .addTo(g);
+        marcadores.current.set(r.id, { marker: mk, huella: nuevaHuella });
+      } else if (entrada.huella !== nuevaHuella) {
+        entrada.marker.setLatLng([lat, lon]);
+        entrada.marker.setIcon(iconoPin(r.prioridad, r.estado === 'atendido'));
+        entrada.marker.setPopupContent(popupReporte(r));
+        entrada.huella = nuevaHuella;
+      }
     });
-  }, [reportes, onSeleccion]);
+
+    for (const [id, entrada] of marcadores.current.entries()) {
+      if (!vigentes.has(id)) {
+        g.removeLayer(entrada.marker);
+        marcadores.current.delete(id);
+      }
+    }
+  }, [reportes]);
 
   useEffect(() => {
     const m = mapa.current;
     if (!m || !seleccionId) return;
-    const r = reportes.find((x) => x.id === seleccionId);
-    const mk = marcadores.current[seleccionId];
-    if (r && mk) {
-      m.flyTo([r.lat, r.lon], Math.max(m.getZoom(), 11), { duration: 0.6 });
-      setTimeout(() => mk.openPopup(), 650);
+    const r = (reportesRef.current || []).find((x) => x.id === seleccionId);
+    const entrada = marcadores.current.get(seleccionId);
+    const lat = Number(r?.lat);
+    const lon = Number(r?.lon);
+    if (r && entrada?.marker && Number.isFinite(lat) && Number.isFinite(lon)) {
+      m.flyTo([lat, lon], Math.max(m.getZoom(), 11), { duration: 0.6 });
+      if (popupTimerRef.current) clearTimeout(popupTimerRef.current);
+      popupTimerRef.current = setTimeout(() => {
+        entrada.marker.openPopup();
+      }, 650);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seleccionId]);
 
   return <div ref={contenedor} className="h-full w-full flex-1" aria-label="Mapa interactivo de monitoreo" />;
 }
-
