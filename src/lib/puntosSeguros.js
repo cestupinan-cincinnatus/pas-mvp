@@ -1,9 +1,14 @@
 import { useEffect, useState } from 'react';
 import { supabase } from './supabase.js';
-import { ALBERGUES } from './config.js';
 
 const CLAVE_CACHE = 'pas.puntos_seguros.cache.v1';
 const CLAVE_COLA = 'pas.puntos_seguros.cola.v1';
+
+export const LIMITE_CONSULTA_BD = 6;
+export const TIPOS_FIJOS = ['albergue', 'acopio', 'ambos'];
+export const TIPOS_TEMPORALES = ['brigada_medica', 'entrega_insumos'];
+
+export const esPuntoTemporal = (tipo) => TIPOS_TEMPORALES.includes(tipo);
 
 export const ETIQUETA_TIPO_PUNTO = {
   albergue: 'Albergue temporal',
@@ -30,34 +35,16 @@ function guardarJson(clave, valor) {
   }
 }
 
-function normalizarBase() {
-  return (Array.isArray(ALBERGUES) ? ALBERGUES : []).map((a) => ({
-    id: a.id,
-    nombre: a.nombre,
-    tipo: 'albergue',
-    canton: 'Guayas',
-    sector: 'Referencia base',
-    lat: a.lat,
-    lon: a.lon,
-    capacidad: a.capacidad ?? null,
-    organizacion: 'Red referencial PAS',
-    contacto: '',
-    horario: '24 horas',
-    activo: true,
-    esDemo: true,
-  }));
-}
-
 let suscriptores = new Set();
 let snapshot = [];
 let ultimoError = null;
+let cargaEnCurso = null;
 
 function emitir(errorMsg = null) {
   ultimoError = errorMsg;
   const remoto = leerJson(CLAVE_CACHE, []);
   const cola = leerJson(CLAVE_COLA, []);
-  const reales = [...cola, ...remoto];
-  snapshot = reales.length > 0 ? reales : normalizarBase();
+  snapshot = [...cola, ...remoto];
   suscriptores.forEach((fn) => fn(snapshot, ultimoError));
 }
 
@@ -67,7 +54,7 @@ function validarYNormalizar(datos, usuario) {
   if (!usuario?.id) throw new Error('Sesión requerida para guardar puntos seguros.');
 
   const nombre = String(datos.nombre || '').trim();
-  const tiposValidos = ['albergue', 'acopio', 'ambos', 'brigada_medica', 'entrega_insumos'];
+  const tiposValidos = [...TIPOS_FIJOS, ...TIPOS_TEMPORALES];
   const tipo = tiposValidos.includes(datos.tipo) ? datos.tipo : 'albergue';
   const canton = String(datos.canton || '').trim();
   const sector = String(datos.sector || '').trim();
@@ -122,20 +109,66 @@ function validarYNormalizar(datos, usuario) {
   };
 }
 
-export async function refrescarPuntosSeguros() {
-  try {
-    const { data, error } = await supabase
-      .from('puntos_seguros')
-      .select('id, nombre, tipo, canton, sector, lat, lon, capacidad, organizacion, contacto, horario, activo, creado_por, creado_en')
-      .eq('activo', true)
-      .order('creado_en', { ascending: false });
+/**
+ * Consulta paginada a Supabase con límite máximo de 6 registros (LIMITE_CONSULTA_BD).
+ * Si se pasa `tipos`, filtra por categoría para no mezclar fijos y temporales en el mismo cupo.
+ */
+export async function consultarPuntosSegurosPagina({ pagina = 1, tamano = LIMITE_CONSULTA_BD, tipos = null } = {}) {
+  const safeTamano = Math.min(Math.max(1, Number(tamano) || LIMITE_CONSULTA_BD), LIMITE_CONSULTA_BD);
+  const safePagina = Math.max(1, Number(pagina) || 1);
+  const desde = (safePagina - 1) * safeTamano;
+  const hasta = desde + safeTamano - 1;
 
-    if (error) throw error;
-    guardarJson(CLAVE_CACHE, Array.isArray(data) ? data : []);
-    emitir(null);
-  } catch (err) {
-    emitir(err?.message || 'No se pudieron cargar los puntos seguros desde Supabase.');
+  let query = supabase
+    .from('puntos_seguros')
+    .select(
+      'id, nombre, tipo, canton, sector, lat, lon, capacidad, organizacion, contacto, horario, activo, creado_por, creado_en',
+      { count: 'exact' }
+    )
+    .eq('activo', true);
+
+  if (Array.isArray(tipos) && tipos.length > 0) {
+    query = query.in('tipo', tipos);
   }
+
+  const { data, error, count } = await query
+    .order('creado_en', { ascending: false })
+    .range(desde, hasta);
+
+  if (error) throw error;
+
+  const items = Array.isArray(data) ? data : [];
+  const total = typeof count === 'number' ? count : items.length;
+  return {
+    items,
+    total,
+    pagina: safePagina,
+    tamano: safeTamano,
+    totalPaginas: Math.max(1, Math.ceil(total / safeTamano)),
+  };
+}
+
+export async function refrescarPuntosSeguros(pagina = 1) {
+  if (cargaEnCurso) return cargaEnCurso;
+
+  cargaEnCurso = (async () => {
+    try {
+      const res = await consultarPuntosSegurosPagina({
+        pagina,
+        tamano: LIMITE_CONSULTA_BD,
+      });
+      guardarJson(CLAVE_CACHE, res.items);
+      emitir(null);
+      return res;
+    } catch (err) {
+      emitir(err?.message || 'No se pudieron cargar los puntos seguros desde Supabase.');
+      return null;
+    } finally {
+      cargaEnCurso = null;
+    }
+  })();
+
+  return cargaEnCurso;
 }
 
 export async function sincronizarColaPuntosSeguros() {
@@ -156,7 +189,7 @@ export async function sincronizarColaPuntosSeguros() {
   }
 
   guardarJson(CLAVE_COLA, pendientes);
-  await refrescarPuntosSeguros();
+  await refrescarPuntosSeguros(1);
   if (ultimoFallo) {
     emitir(`Error al sincronizar cola: ${ultimoFallo}`);
   }
@@ -174,10 +207,12 @@ export async function crearPuntoSeguro(datos, usuario) {
       .single();
 
     if (!error && data) {
-      const cacheActual = leerJson(CLAVE_CACHE, []).filter((x) => x.id !== data.id);
+      const cacheActual = leerJson(CLAVE_CACHE, [])
+        .filter((x) => x.id !== data.id)
+        .slice(0, LIMITE_CONSULTA_BD - 1);
       guardarJson(CLAVE_CACHE, [data, ...cacheActual]);
       emitir(null);
-      await refrescarPuntosSeguros();
+      await refrescarPuntosSeguros(1);
       return { ok: true, offline: false, data };
     }
 
@@ -233,10 +268,10 @@ export async function actualizarPuntoSeguro(id, datos, usuario) {
   const cacheActual = leerJson(CLAVE_CACHE, []);
   const nuevaCache = cacheActual.some((x) => x.id === id)
     ? cacheActual.map((x) => (x.id === id ? data : x))
-    : [data, ...cacheActual];
+    : [data, ...cacheActual].slice(0, LIMITE_CONSULTA_BD);
   guardarJson(CLAVE_CACHE, nuevaCache);
   emitir(null);
-  await refrescarPuntosSeguros();
+  await refrescarPuntosSeguros(1);
   return { ok: true, offline: false, data };
 }
 
@@ -260,7 +295,7 @@ export async function desactivarPuntoSeguro(id) {
   const cacheActual = leerJson(CLAVE_CACHE, []).filter((x) => x.id !== id);
   guardarJson(CLAVE_CACHE, cacheActual);
   emitir(null);
-  await refrescarPuntosSeguros();
+  await refrescarPuntosSeguros(1);
 }
 
 export async function eliminarPuntoSeguro(id) {
@@ -287,7 +322,7 @@ export async function eliminarPuntoSeguro(id) {
   const cacheActual = leerJson(CLAVE_CACHE, []).filter((x) => x.id !== id);
   guardarJson(CLAVE_CACHE, cacheActual);
   emitir(null);
-  await refrescarPuntosSeguros();
+  await refrescarPuntosSeguros(1);
 }
 
 export function usePuntosSeguros() {
@@ -296,7 +331,7 @@ export function usePuntosSeguros() {
   useEffect(() => {
     const listener = (lista, error) => setEstado({ lista, error });
     suscriptores.add(listener);
-    refrescarPuntosSeguros();
+    refrescarPuntosSeguros(1);
     sincronizarColaPuntosSeguros();
 
     const onOnline = () => sincronizarColaPuntosSeguros();
