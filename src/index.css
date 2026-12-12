@@ -50,3 +50,9 @@ body {
 .scroll-fino::-webkit-scrollbar { width: 8px; }
 .scroll-fino::-webkit-scrollbar-thumb { background: #475569; border-radius: 8px; }
 
+/*el header fijo no tapa los títulos al hacer scroll en el landing*/
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 7rem;
+}
+
