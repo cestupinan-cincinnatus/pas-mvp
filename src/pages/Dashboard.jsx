@@ -21,7 +21,7 @@ import PanelTriaje from '../components/PanelTriaje.jsx';
 function Kpi({ titulo, valor, color, texto = 'text-white', sub }) {
   return (
     <div
-      className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-3 py-2 ring-1 ring-white/10"
+      className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-3 py-2 shadow-sm ring-1 ring-white/10"
       style={{ background: color }}
     >
       <div className={`text-2xl font-black leading-none tabular-nums sm:text-4xl ${texto}`}>
@@ -62,7 +62,9 @@ export default function Dashboard() {
   const [vistaMovil, setVistaMovil] = useState('mapa'); // mapa | reportes
   const [enLinea, setEnLinea] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
   const [menuCrearAbierto, setMenuCrearAbierto] = useState(false);
+  const [menuAdminAbierto, setMenuAdminAbierto] = useState(false);
   const menuCrearRef = useRef(null);
+  const menuAdminRef = useRef(null);
 
   const kpis = useMemo(() => calcularKpis(reportes), [reportes]);
   const esAdmin = usuario?.rol === 'admin';
@@ -80,14 +82,28 @@ export default function Dashboard() {
   }, []);
 
   useEffect(() => {
-    if (!menuCrearAbierto) return;
+    if (!menuCrearAbierto && !menuAdminAbierto) return;
     const onClickFuera = (e) => {
-      if (menuCrearRef.current && !menuCrearRef.current.contains(e.target)) {
+      if (
+        menuCrearAbierto &&
+        menuCrearRef.current &&
+        !menuCrearRef.current.contains(e.target)
+      ) {
         setMenuCrearAbierto(false);
+      }
+      if (
+        menuAdminAbierto &&
+        menuAdminRef.current &&
+        !menuAdminRef.current.contains(e.target)
+      ) {
+        setMenuAdminAbierto(false);
       }
     };
     const onEsc = (e) => {
-      if (e.key === 'Escape') setMenuCrearAbierto(false);
+      if (e.key === 'Escape') {
+        setMenuCrearAbierto(false);
+        setMenuAdminAbierto(false);
+      }
     };
     document.addEventListener('mousedown', onClickFuera);
     document.addEventListener('keydown', onEsc);
@@ -95,7 +111,7 @@ export default function Dashboard() {
       document.removeEventListener('mousedown', onClickFuera);
       document.removeEventListener('keydown', onEsc);
     };
-  }, [menuCrearAbierto]);
+  }, [menuCrearAbierto, menuAdminAbierto]);
 
   const maxMm = useMemo(() => (clima.wrf ? maximoPaso(clima.wrf, paso) : 0), [clima.wrf, paso]);
 
@@ -125,22 +141,26 @@ export default function Dashboard() {
   return (
     <div className="flex min-h-dvh flex-col bg-pizarra text-humo lg:h-dvh lg:overflow-hidden">
       {!enPantallaCompletaMovil && (
-        <header className="shrink-0 border-b border-white/10 bg-pizarra">
-          <div className="flex flex-wrap items-center gap-2 px-3 py-2">
-            <div className="flex items-center gap-2">
+        <header className="shrink-0 border-b border-white/10 bg-pizarra shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+            <div className="flex items-center gap-2.5">
               <LogoPAS tamano={34} />
               <NombrePAS subtitulo={false} />
-            </div>
-            <div className="hidden text-xs font-semibold uppercase tracking-widest text-cian-claro md:block">
-              Centro de Monitoreo
+              <span className="hidden rounded-md bg-pizarra-700 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-cian-claro ring-1 ring-white/10 md:inline-block">
+                Centro de Monitoreo
+              </span>
             </div>
 
-            <div className="ml-auto flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               <InsigniaModoDatos modo={clima.modo} />
 
               <span
-                className={`rounded-full px-2.5 py-1 text-xs font-bold ${
-                  enLinea ? 'bg-slate-700 text-slate-200' : 'bg-amber-900 text-amber-200'
+                role="status"
+                aria-live="polite"
+                className={`inline-flex min-h-[36px] items-center rounded-full px-3 text-xs font-bold ring-1 ${
+                  enLinea
+                    ? 'bg-emerald-950/80 text-emerald-200 ring-emerald-500/30'
+                    : 'bg-amber-950/90 text-amber-200 ring-amber-500/40'
                 }`}
               >
                 {enLinea ? 'En línea' : 'Sin conexión'}
@@ -150,12 +170,19 @@ export default function Dashboard() {
                 type="button"
                 onClick={manejarSincronizar}
                 disabled={estadoSync.sincronizando || !enLinea || totalPendientes === 0}
-                className={`min-h-[36px] rounded-xl px-3 text-xs font-extrabold transition sm:text-sm ${
+                aria-label={
+                  estadoSync.rechazadas > 0
+                    ? `Reintentar ${estadoSync.rechazadas} reportes rechazados`
+                    : totalPendientes > 0
+                      ? `Sincronizar ${estadoSync.pendientes} reportes pendientes`
+                      : 'Reportes sincronizados'
+                }
+                className={`inline-flex min-h-[36px] items-center rounded-xl px-3 text-xs font-extrabold transition active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-cian-claro disabled:cursor-not-allowed disabled:opacity-55 sm:text-sm ${
                   estadoSync.rechazadas > 0
                     ? 'bg-critico text-white hover:brightness-110'
                     : totalPendientes > 0
                       ? 'bg-urgente text-white hover:brightness-110'
-                      : 'bg-pizarra-700 text-slate-300 disabled:opacity-60'
+                      : 'bg-pizarra-700 text-slate-300 hover:bg-pizarra-600'
                 }`}
               >
                 {estadoSync.sincronizando
@@ -167,24 +194,61 @@ export default function Dashboard() {
                       : 'Sincronizado'}
               </button>
 
-              <span className="rounded-lg bg-pizarra-700 px-2.5 py-1 text-xs sm:text-sm">
-                <b>{usuario?.nombre}</b> ·{' '}
-                <span className="text-cian-claro">{ETIQUETA_ROL[usuario?.rol]}</span>
+              <span className="inline-flex min-h-[36px] items-center rounded-xl bg-pizarra-700 px-3 text-xs ring-1 ring-white/10 sm:text-sm">
+                <b>{usuario?.nombre}</b>
+                <span className="mx-1.5 text-slate-500">·</span>
+                <span className="font-semibold text-cian-claro">{ETIQUETA_ROL[usuario?.rol]}</span>
               </span>
 
               {esAdmin && (
-                <Link
-                  to="/admin"
-                  className="inline-flex min-h-[36px] items-center rounded-xl bg-pizarra-700 px-3 text-xs font-bold hover:bg-pizarra-600 sm:text-sm"
-                >
-                  ⚙ Administración
-                </Link>
+                <div ref={menuAdminRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuAdminAbierto((v) => !v);
+                      setMenuCrearAbierto(false);
+                    }}
+                    aria-expanded={menuAdminAbierto}
+                    aria-haspopup="menu"
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-pizarra-700 px-3 text-xs font-bold text-humo ring-1 ring-white/10 transition hover:bg-pizarra-600 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-cian-claro sm:text-sm"
+                  >
+                    <span>⚙ Gestión</span>
+                    <span aria-hidden="true">{menuAdminAbierto ? '▴' : '▾'}</span>
+                  </button>
+
+                  {menuAdminAbierto && (
+                    <div
+                      role="menu"
+                      aria-label="Opciones de administración"
+                      className="absolute right-0 z-[1150] mt-1.5 w-52 rounded-xl bg-pizarra-700 p-1.5 text-humo shadow-2xl ring-1 ring-white/15"
+                    >
+                      <Link
+                        to="/entidades"
+                        role="menuitem"
+                        onClick={() => setMenuAdminAbierto(false)}
+                        className="flex min-h-[40px] items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-humo transition hover:bg-pizarra-600 focus:bg-pizarra-600 focus:outline-none sm:text-sm"
+                      >
+                        <span aria-hidden="true">🏢</span>
+                        <span>Nueva Entidad</span>
+                      </Link>
+                      <Link
+                        to="/admin"
+                        role="menuitem"
+                        onClick={() => setMenuAdminAbierto(false)}
+                        className="flex min-h-[40px] items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-humo transition hover:bg-pizarra-600 focus:bg-pizarra-600 focus:outline-none sm:text-sm"
+                      >
+                        <span aria-hidden="true">⚙</span>
+                        <span>Administración</span>
+                      </Link>
+                    </div>
+                  )}
+                </div>
               )}
 
               <button
                 type="button"
                 onClick={salir}
-                className="min-h-[36px] rounded-xl bg-white/10 px-3 text-xs font-bold hover:bg-white/20 sm:text-sm"
+                className="inline-flex min-h-[36px] items-center rounded-xl bg-white/10 px-3 text-xs font-bold text-humo transition hover:bg-white/20 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-cian-claro sm:text-sm"
               >
                 Cerrar sesión
               </button>
@@ -203,10 +267,13 @@ export default function Dashboard() {
               <div ref={menuCrearRef} className="relative flex-1 sm:flex-initial">
                 <button
                   type="button"
-                  onClick={() => setMenuCrearAbierto((v) => !v)}
+                  onClick={() => {
+                    setMenuCrearAbierto((v) => !v);
+                    setMenuAdminAbierto(false);
+                  }}
                   aria-expanded={menuCrearAbierto}
                   aria-haspopup="menu"
-                  className="btn-primario w-full !min-h-[44px] !px-4 !text-sm sm:w-auto sm:!min-h-[50px]"
+                  className="btn-primario w-full !min-h-[44px] !px-4 !text-sm shadow-sm sm:w-auto sm:!min-h-[50px]"
                 >
                   <span>＋ Nuevo</span>
                   <span aria-hidden="true">{menuCrearAbierto ? '▴' : '▾'}</span>
@@ -216,24 +283,24 @@ export default function Dashboard() {
                   <div
                     role="menu"
                     aria-label="Opciones para crear o registrar"
-                    className="absolute right-0 z-[1100] mt-1.5 w-60 rounded-xl bg-pizarra-700 p-1.5 text-humo shadow-2xl ring-1 ring-white/15"
+                    className="absolute right-0 z-[1150] mt-1.5 w-60 rounded-xl bg-pizarra-700 p-1.5 text-humo shadow-2xl ring-1 ring-white/15"
                   >
                     <Link
                       to="/reportar"
                       role="menuitem"
                       onClick={() => setMenuCrearAbierto(false)}
-                      className="flex min-h-[42px] items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold text-humo hover:bg-pizarra-600 focus:bg-pizarra-600 focus:outline-none"
+                      className="flex min-h-[42px] items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold text-humo transition hover:bg-pizarra-600 focus:bg-pizarra-600 focus:outline-none"
                     >
-                      <span>📝</span>
+                      <span aria-hidden="true">📝</span>
                       <span>Nuevo reporte</span>
                     </Link>
                     <Link
                       to="/puntos-seguros"
                       role="menuitem"
                       onClick={() => setMenuCrearAbierto(false)}
-                      className="flex min-h-[42px] items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold text-humo hover:bg-pizarra-600 focus:bg-pizarra-600 focus:outline-none"
+                      className="flex min-h-[42px] items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold text-humo transition hover:bg-pizarra-600 focus:bg-pizarra-600 focus:outline-none"
                     >
-                      <span>🛡</span>
+                      <span aria-hidden="true">🛡</span>
                       <span>Nuevo punto seguro</span>
                     </Link>
                     {esAdmin && (
@@ -241,10 +308,10 @@ export default function Dashboard() {
                         to="/entidades"
                         role="menuitem"
                         onClick={() => setMenuCrearAbierto(false)}
-                        className="flex min-h-[42px] items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold text-humo hover:bg-pizarra-600 focus:bg-pizarra-600 focus:outline-none"
+                        className="flex min-h-[42px] items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold text-humo transition hover:bg-pizarra-600 focus:bg-pizarra-600 focus:outline-none"
                       >
-                        <span>🏢</span>
-                        <span>Nueva entidad</span>
+                        <span aria-hidden="true">🏢</span>
+                        <span>Nueva Entidad</span>
                       </Link>
                     )}
                   </div>
@@ -253,7 +320,7 @@ export default function Dashboard() {
 
               <Link
                 to="/pre-alertas"
-                className="btn-claro flex-1 !min-h-[44px] !px-3 !text-sm sm:flex-initial sm:!min-h-[50px]"
+                className="btn-claro flex-1 !min-h-[44px] !px-3 !text-sm shadow-sm sm:flex-initial sm:!min-h-[50px]"
               >
                 Pre-alertas ({preAlertas.length})
               </Link>
@@ -280,8 +347,11 @@ export default function Dashboard() {
                   setVistaMovil(k);
                   if (k !== 'mapa') setMapaPantallaCompleta(false);
                 }}
-                className={`min-h-[40px] rounded-lg text-sm font-bold ${
-                  vistaMovil === k ? 'bg-cian text-white' : 'bg-pizarra-700 text-slate-300'
+                aria-pressed={vistaMovil === k}
+                className={`min-h-[40px] rounded-lg text-sm font-bold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-cian-claro ${
+                  vistaMovil === k
+                    ? 'bg-cian text-white shadow-xs'
+                    : 'bg-pizarra-700 text-slate-300 hover:bg-pizarra-600'
                 }`}
               >
                 {t}
@@ -293,6 +363,7 @@ export default function Dashboard() {
 
       <main className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <section
+          aria-label="Mapa de monitoreo"
           className={`relative min-w-0 flex-1 lg:min-h-0 lg:basis-[70%] ${
             vistaMovil === 'mapa'
               ? enPantallaCompletaMovil
@@ -319,7 +390,8 @@ export default function Dashboard() {
             <button
               type="button"
               onClick={() => setMapaPantallaCompleta((v) => !v)}
-              className="min-h-[38px] rounded-xl bg-pizarra/95 px-3 text-xs font-extrabold text-humo shadow-xl ring-1 ring-white/15 active:scale-[0.98]"
+              aria-pressed={mapaPantallaCompleta}
+              className="min-h-[38px] rounded-xl bg-pizarra/95 px-3 text-xs font-extrabold text-humo shadow-xl ring-1 ring-white/15 transition hover:bg-pizarra-700 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-cian-claro"
             >
               {mapaPantallaCompleta ? '↙ Salir pantalla completa' : '⛶ Pantalla completa'}
             </button>
@@ -330,10 +402,10 @@ export default function Dashboard() {
               type="button"
               onClick={() => setCapasAbiertas((v) => !v)}
               aria-expanded={capasAbiertas}
-              className="flex min-h-[38px] items-center gap-2 rounded-xl bg-pizarra/95 px-3 text-xs font-extrabold uppercase tracking-wider text-cian-claro shadow-xl ring-1 ring-white/15"
+              className="flex min-h-[38px] items-center gap-2 rounded-xl bg-pizarra/95 px-3 text-xs font-extrabold uppercase tracking-wider text-cian-claro shadow-xl ring-1 ring-white/15 transition hover:bg-pizarra-700 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-cian-claro"
             >
               <span>Capas</span>
-              <span>{capasAbiertas ? '▴' : '▾'}</span>
+              <span aria-hidden="true">{capasAbiertas ? '▴' : '▾'}</span>
             </button>
 
             {capasAbiertas && (
@@ -347,7 +419,7 @@ export default function Dashboard() {
                 ].map(([k, t]) => (
                   <label
                     key={k}
-                    className="flex min-h-[36px] cursor-pointer items-center gap-2 text-xs font-semibold sm:min-h-[40px] sm:text-sm"
+                    className="flex min-h-[36px] cursor-pointer items-center gap-2 rounded-lg px-1 text-xs font-semibold transition hover:bg-white/5 sm:min-h-[40px] sm:text-sm"
                   >
                     <input
                       type="checkbox"
@@ -377,10 +449,10 @@ export default function Dashboard() {
                 type="button"
                 onClick={() => setTimelineAbierto((v) => !v)}
                 aria-expanded={timelineAbierto}
-                className="flex min-h-[32px] items-center gap-1.5 rounded-full bg-pizarra/95 px-3 text-xs font-extrabold uppercase tracking-wider text-cian-claro shadow-lg ring-1 ring-white/15"
+                className="flex min-h-[32px] items-center gap-1.5 rounded-full bg-pizarra/95 px-3 text-xs font-extrabold uppercase tracking-wider text-cian-claro shadow-lg ring-1 ring-white/15 transition hover:bg-pizarra-700 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-cian-claro"
               >
                 <span>Pronóstico</span>
-                <span>{timelineAbierto ? '▾' : '▴'}</span>
+                <span aria-hidden="true">{timelineAbierto ? '▾' : '▴'}</span>
               </button>
             </div>
             {timelineAbierto && (
@@ -397,6 +469,7 @@ export default function Dashboard() {
         </section>
 
         <aside
+          aria-label="Panel de triaje de reportes"
           className={`min-h-0 w-full flex-1 border-t border-white/10 lg:block lg:w-auto lg:flex-none lg:basis-[30%] lg:min-w-[340px] lg:max-w-[460px] lg:border-l lg:border-t-0 ${
             vistaMovil === 'reportes' ? 'flex flex-col' : 'hidden'
           }`}
@@ -429,7 +502,7 @@ export default function Dashboard() {
               <button
                 type="button"
                 onClick={salir}
-                className="min-h-[40px] rounded-xl bg-slate-200 px-4 text-sm font-bold text-slate-800 hover:bg-slate-300"
+                className="min-h-[40px] rounded-xl bg-slate-200 px-4 text-sm font-bold text-slate-800 transition hover:bg-slate-300 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-cian"
               >
                 Cerrar sesión
               </button>
