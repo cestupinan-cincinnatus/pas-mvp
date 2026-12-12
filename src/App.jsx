@@ -49,6 +49,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Landing />} />
           <Route path="/login" element={<Login />} />
+          <Route path="/login" element={<Login />} />
           <Route path="/restablecer" element={<Restablecer />} />
           <Route path="/dashboard" element={<Protegida><Dashboard /></Protegida>} />
           <Route path="/reportar" element={<Protegida><Reportar /></Protegida>} />
@@ -59,7 +60,7 @@ export default function App() {
           <Route path="/admin/solicitudes" element={<SoloAdmin><SolicitudesEdicion /></SoloAdmin>} />
           <Route path="/seguimiento/:id" element={<Protegida><Seguimiento /></Protegida>} />
           <Route path="/entidades" element={<SoloAdmin><Entidades /></SoloAdmin>} />
-          <Route path="*" element={<RedirigirInicio />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </HashRouter>
     </AuthProvider>
