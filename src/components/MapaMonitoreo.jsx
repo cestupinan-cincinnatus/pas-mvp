@@ -1,6 +1,11 @@
+import { useEffect, useRef } from 'react';
+import L from 'leaflet';
+import { MAPA_INICIAL } from '../lib/config.js';
+import { nombreCanton } from '../lib/cantones.js';
 import { META_PRIORIDAD } from '../lib/prioridad.js';
 import { ETIQUETA_AGUA, ETIQUETA_ESTADO, ETIQUETA_VIVIENDA, ETIQUETA_VULNERABLE } from '../lib/reportes.js';
 import { ETIQUETA_TIPO_PUNTO } from '../lib/puntosSeguros.js';
+import { dibujarLluvia } from './capaLluvia.js';
 
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({
