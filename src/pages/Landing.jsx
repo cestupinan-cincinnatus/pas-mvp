@@ -1,10 +1,18 @@
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { LogoPAS, NombrePAS, InsigniaModoDatos } from '../components/Marca.jsx';
 import MapaPreventivo from '../components/MapaPreventivo.jsx';
 import Icono from '../components/Iconos.jsx';
 import { ESCALA_LLUVIA } from '../lib/config.js';
 import { useDatosClima } from '../lib/useDatosClima.js';
-import { usePuntosSeguros } from '../lib/puntosSeguros.js';
+import {
+  consultarPuntosSegurosPagina,
+  ETIQUETA_TIPO_PUNTO,
+  LIMITE_CONSULTA_BD,
+  TIPOS_FIJOS,
+  TIPOS_TEMPORALES,
+  usePuntosSeguros,
+} from '../lib/puntosSeguros.js';
 import { leerUmbral } from '../lib/umbral.js';
 import { useAuth } from '../lib/auth.js';
 
@@ -13,12 +21,8 @@ const QR_BOT_URL = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&mar
 const TELEGRAM_ANDROID = 'https://play.google.com/store/apps/details?id=org.telegram.messenger';
 const TELEGRAM_IOS = 'https://apps.apple.com/app/telegram-messenger/id686449807';
 const TELEGRAM_WEB = 'https://telegram.org/apps';
-
-// Cuando tengas el PDF del manual, ponlo en public/manual-pas.pdf y cambia esto a '/manual-pas.pdf'.
-// Mientras sea null, el botón de descarga no se muestra.
 const MANUAL_PDF = null;
 
-// Con HashRouter, href="#id" se interpreta como una ruta. Por eso se hace scroll manual.
 const irA = (id) => (e) => {
   e.preventDefault();
   document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -27,8 +31,10 @@ const irA = (id) => (e) => {
 const SECCIONES = [
   ['como-reportar', 'Cómo reportar'],
   ['mapa', 'Mapa preventivo'],
+  ['refugios', 'Refugios'],
+  ['brigadas', 'Brigadas'],
   ['protocolos', 'Protocolos'],
-  ['manual', 'Manual de uso'],
+  ['manual', 'Manual'],
   ['directorio', 'Directorio'],
 ];
 
@@ -132,7 +138,7 @@ const MANUAL_CIUDADANO = [
 
 const MANUAL_OPERADOR = [
   'Revisar y priorizar las pre-alertas que llegan desde Telegram.',
-  'Gestionar puntos seguros (albergues y centros de acopio).',
+  'Gestionar puntos seguros (albergues y centros de acopio) y jornadas temporales.',
   'Dar seguimiento a cada caso y emitir reportes de pre-alerta.',
   'Consultar el mapa y los datos de lluvia por cantón.',
 ];
@@ -167,11 +173,139 @@ function TarjetaContacto({ item }) {
   );
 }
 
+function BarraPaginacion({ pagina, totalPaginas, totalRegistros, onCambiar, cargando }) {
+  if (totalPaginas <= 1) return null;
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-xs text-slate-400">
+      <span>
+        Página <b className="text-slate-200">{pagina}</b> de <b className="text-slate-200">{totalPaginas}</b> ({totalRegistros} registros · máx. {LIMITE_CONSULTA_BD} por consulta)
+      </span>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          disabled={cargando || pagina <= 1}
+          onClick={() => onCambiar(pagina - 1)}
+          className="rounded-xl border border-white/15 bg-slate-900 px-3.5 py-2 font-bold text-slate-100 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          ← Anterior
+        </button>
+        <button
+          type="button"
+          disabled={cargando || pagina >= totalPaginas}
+          onClick={() => onCambiar(pagina + 1)}
+          className="rounded-xl border border-white/15 bg-slate-900 px-3.5 py-2 font-bold text-slate-100 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          Siguiente →
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function Landing() {
   const { usuario } = useAuth();
   const clima = useDatosClima();
-  const puntosSeguros = usePuntosSeguros();
+  const puntosMapa = usePuntosSeguros();
   const umbral = leerUmbral();
+
+  // Estado paginado de puntos fijos (máx. 6 por consulta)
+  const [paginaFijos, setPaginaFijos] = useState(1);
+  const [fijosBD, setFijosBD] = useState([]);
+  const [totalFijosBD, setTotalFijosBD] = useState(0);
+  const [totalPaginasFijos, setTotalPaginasFijos] = useState(1);
+  const [cargandoFijos, setCargandoFijos] = useState(false);
+
+  const [busquedaRefugio, setBusquedaRefugio] = useState('');
+  const [tipoRefugio, setTipoRefugio] = useState('todos');
+  const [cantonRefugio, setCantonRefugio] = useState('todos');
+
+  // Estado paginado de puntos temporales (máx. 6 por consulta)
+  const [paginaTemp, setPaginaTemp] = useState(1);
+  const [tempBD, setTempBD] = useState([]);
+  const [totalTempBD, setTotalTempBD] = useState(0);
+  const [totalPaginasTemp, setTotalPaginasTemp] = useState(1);
+  const [cargandoTemp, setCargandoTemp] = useState(false);
+
+  useEffect(() => {
+    let activo = true;
+    setCargandoFijos(true);
+    consultarPuntosSegurosPagina({
+      pagina: paginaFijos,
+      tamano: LIMITE_CONSULTA_BD,
+      tipos: TIPOS_FIJOS,
+    })
+      .then((res) => {
+        if (!activo) return;
+        setFijosBD(res.items);
+        setTotalFijosBD(res.total);
+        setTotalPaginasFijos(res.totalPaginas);
+      })
+      .catch(() => {
+        if (!activo) return;
+        const fallback = (Array.isArray(puntosMapa) ? puntosMapa : [])
+          .filter((p) => TIPOS_FIJOS.includes(p.tipo))
+          .slice(0, LIMITE_CONSULTA_BD);
+        setFijosBD(fallback);
+        setTotalFijosBD(fallback.length);
+        setTotalPaginasFijos(1);
+      })
+      .finally(() => {
+        if (activo) setCargandoFijos(false);
+      });
+
+    return () => {
+      activo = false;
+    };
+  }, [paginaFijos, puntosMapa]);
+
+  useEffect(() => {
+    let activo = true;
+    setCargandoTemp(true);
+    consultarPuntosSegurosPagina({
+      pagina: paginaTemp,
+      tamano: LIMITE_CONSULTA_BD,
+      tipos: TIPOS_TEMPORALES,
+    })
+      .then((res) => {
+        if (!activo) return;
+        setTempBD(res.items);
+        setTotalTempBD(res.total);
+        setTotalPaginasTemp(res.totalPaginas);
+      })
+      .catch(() => {
+        if (!activo) return;
+        const fallback = (Array.isArray(puntosMapa) ? puntosMapa : [])
+          .filter((p) => TIPOS_TEMPORALES.includes(p.tipo))
+          .slice(0, LIMITE_CONSULTA_BD);
+        setTempBD(fallback);
+        setTotalTempBD(fallback.length);
+        setTotalPaginasTemp(1);
+      })
+      .finally(() => {
+        if (activo) setCargandoTemp(false);
+      });
+
+    return () => {
+      activo = false;
+    };
+  }, [paginaTemp, puntosMapa]);
+
+  const cantonesDisponibles = useMemo(() => {
+    const set = new Set(fijosBD.map((p) => p.canton).filter(Boolean));
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [fijosBD]);
+
+  const refugiosFiltrados = useMemo(() => {
+    const q = busquedaRefugio.trim().toLowerCase();
+    return fijosBD.filter((p) => {
+      if (tipoRefugio !== 'todos' && p.tipo !== tipoRefugio) return false;
+      if (cantonRefugio !== 'todos' && p.canton !== cantonRefugio) return false;
+      if (!q) return true;
+      const texto = `${p.nombre || ''} ${p.sector || ''} ${p.canton || ''} ${p.organizacion || ''}`.toLowerCase();
+      return texto.includes(q);
+    });
+  }, [fijosBD, busquedaRefugio, tipoRefugio, cantonRefugio]);
 
   return (
     <div className="flex min-h-dvh flex-col bg-slate-950 text-humo">
@@ -183,7 +317,7 @@ export default function Landing() {
             <NombrePAS subtitulo={false} />
           </a>
 
-          <nav aria-label="Secciones de PAS" className="ml-6 hidden items-center gap-5 text-sm font-semibold text-slate-300 md:flex">
+          <nav aria-label="Secciones de PAS" className="ml-6 hidden items-center gap-4 text-sm font-semibold text-slate-300 lg:flex">
             {SECCIONES.map(([id, texto]) => (
               <a key={id} href={`#${id}`} onClick={irA(id)} className="hover:text-white">
                 {texto}
@@ -209,10 +343,9 @@ export default function Landing() {
           </div>
         </div>
 
-        {/* Menú para celular: franja con scroll horizontal */}
         <nav
           aria-label="Secciones de PAS (móvil)"
-          className="flex gap-2 overflow-x-auto border-t border-white/10 px-4 py-2 md:hidden"
+          className="flex gap-2 overflow-x-auto border-t border-white/10 px-4 py-2 lg:hidden"
         >
           {SECCIONES.map(([id, texto]) => (
             <a
@@ -265,7 +398,6 @@ export default function Landing() {
               </p>
             </div>
 
-            {/* Tarjeta QR directa al bot */}
             <div className="lg:col-span-5">
               <div className="mx-auto max-w-sm rounded-2xl border border-white/10 bg-slate-900/90 p-6 text-center shadow-2xl">
                 <div className="text-xs font-bold uppercase tracking-wider text-cian-claro">
@@ -296,7 +428,7 @@ export default function Landing() {
           </div>
         </section>
 
-        {/* Qué es PAS y para qué sirve */}
+        {/* Qué es PAS */}
         <section id="que-es" className="mx-auto max-w-6xl space-y-6 px-4 py-12">
           <div>
             <h2 className="text-2xl font-black sm:text-3xl">¿Qué es PAS y para qué sirve?</h2>
@@ -323,7 +455,7 @@ export default function Landing() {
           </div>
         </section>
 
-        {/* Cómo reportar + descargar Telegram + futuro WhatsApp */}
+        {/* Cómo reportar */}
         <section id="como-reportar" className="mx-auto max-w-6xl scroll-mt-28 space-y-6 px-4 pb-12">
           <div>
             <h2 className="text-2xl font-black sm:text-3xl">Cómo reportar una alerta</h2>
@@ -399,7 +531,7 @@ export default function Landing() {
               <div>
                 <h2 className="text-2xl font-black sm:text-3xl">Mapa preventivo</h2>
                 <p className="mt-1 text-sm text-slate-400">
-                  Zonas con lluvia intensa pronosticada (≥ {umbral} mm en 3 h), albergues y centros de acopio.
+                  Zonas con lluvia intensa pronosticada (≥ {umbral} mm en 3 h), albergues y centros de acopio fijos.
                 </p>
               </div>
               <InsigniaModoDatos modo={clima.modo} />
@@ -409,14 +541,14 @@ export default function Landing() {
               <MapaPreventivo
                 wrf={clima.wrf}
                 cantones={clima.cantones}
-                puntosSeguros={puntosSeguros}
+                puntosSeguros={puntosMapa}
                 umbral={umbral}
               />
             </div>
 
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-300 sm:text-sm">
               <span className="flex items-center gap-2 font-bold">
-                <i className="flex h-6 w-6 items-center justify-center rounded-md bg-cian text-xs text-white">⌂</i> Albergue / punto seguro
+                <i className="flex h-6 w-6 items-center justify-center rounded-md bg-cian text-xs text-white">⌂</i> Albergue / punto seguro fijo
               </span>
               {ESCALA_LLUVIA.filter((e) => e.max > umbral).map((e) => (
                 <span key={e.etiqueta} className="flex items-center gap-1.5">
@@ -446,8 +578,163 @@ export default function Landing() {
             </div>
 
             <p className="text-xs text-slate-400">
-              Por privacidad, este mapa no muestra datos ni ubicaciones de familias que han reportado afectaciones. Los puntos marcados corresponden a albergues o centros de acopio registrados o de referencia.
+              Por privacidad, este mapa no muestra datos ni ubicaciones de familias que han reportado afectaciones. Los puntos marcados corresponden a albergues o centros de acopio registrados en la base de datos.
             </p>
+          </div>
+        </section>
+
+        {/* Buscador de refugios y puntos seguros (fijos, paginado máx. 6) */}
+        <section id="refugios" className="mx-auto max-w-6xl scroll-mt-28 space-y-5 px-4 py-12">
+          <div>
+            <h2 className="text-2xl font-black sm:text-3xl">Buscador de refugios y puntos seguros</h2>
+            <p className="mt-1 text-sm text-slate-400">
+              Lugares fijos de albergue temporal y centros de acopio registrados.
+            </p>
+          </div>
+
+          <div className="grid gap-3 rounded-2xl border border-white/10 bg-slate-900/70 p-4 sm:grid-cols-3">
+            <input
+              type="search"
+              value={busquedaRefugio}
+              onChange={(e) => setBusquedaRefugio(e.target.value)}
+              placeholder="Buscar por nombre, sector o entidad..."
+              aria-label="Buscar refugio o punto seguro"
+              className="h-10 rounded-xl border border-white/10 bg-slate-950 px-3 text-sm text-humo placeholder:text-slate-500"
+            />
+
+            <select
+              value={tipoRefugio}
+              onChange={(e) => setTipoRefugio(e.target.value)}
+              aria-label="Filtrar por tipo de punto fijo"
+              className="h-10 rounded-xl border border-white/10 bg-slate-950 px-3 text-sm text-humo"
+            >
+              <option value="todos">Todos los tipos</option>
+              <option value="albergue">Albergue temporal</option>
+              <option value="acopio">Centro de acopio</option>
+              <option value="ambos">Albergue y centro de acopio</option>
+            </select>
+
+            <select
+              value={cantonRefugio}
+              onChange={(e) => setCantonRefugio(e.target.value)}
+              aria-label="Filtrar por cantón"
+              className="h-10 rounded-xl border border-white/10 bg-slate-950 px-3 text-sm text-humo"
+            >
+              <option value="todos">Todos los cantones</option>
+              {cantonesDisponibles.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+          </div>
+
+          {cargandoFijos && refugiosFiltrados.length === 0 ? (
+            <div className="rounded-2xl border border-white/10 bg-slate-900/50 p-6 text-center text-sm text-slate-400">
+              Cargando refugios y puntos seguros…
+            </div>
+          ) : refugiosFiltrados.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-white/15 p-6 text-center text-sm text-slate-400">
+              No hay refugios o puntos seguros activos que coincidan con el filtro.
+            </div>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {refugiosFiltrados.map((p) => (
+                <article key={p.id} className="rounded-2xl border border-white/10 bg-slate-900/70 p-4">
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-sky-300">
+                    {ETIQUETA_TIPO_PUNTO[p.tipo] || 'Punto seguro'}
+                  </div>
+                  <h3 className="mt-1 text-base font-black text-slate-50">{p.nombre}</h3>
+                  <p className="mt-1 text-sm text-slate-300">
+                    {p.canton} · {p.sector}
+                  </p>
+                  <div className="mt-3 space-y-1 text-xs text-slate-400">
+                    {p.horario && <div><b className="text-slate-200">Horario:</b> {p.horario}</div>}
+                    {p.capacidad != null && <div><b className="text-slate-200">Capacidad aprox.:</b> {p.capacidad} personas</div>}
+                    {p.organizacion && <div><b className="text-slate-200">Organiza:</b> {p.organizacion}</div>}
+                    {p.contacto && <div><b className="text-slate-200">Contacto:</b> {p.contacto}</div>}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+
+          <BarraPaginacion
+            pagina={paginaFijos}
+            totalPaginas={totalPaginasFijos}
+            totalRegistros={totalFijosBD}
+            cargando={cargandoFijos}
+            onCambiar={setPaginaFijos}
+          />
+        </section>
+
+        {/* Brigadas médicas y entrega temporal (paginado máx. 6) */}
+        <section id="brigadas" className="scroll-mt-28 border-t border-white/10 bg-slate-900/40">
+          <div className="mx-auto max-w-6xl space-y-5 px-4 py-12">
+            <div>
+              <h2 className="text-2xl font-black sm:text-3xl">Brigadas médicas y entrega temporal</h2>
+              <p className="mt-1 text-sm text-slate-400">
+                Jornadas temporales de salud, alimentos y medicinas: revisa días, horario y sector.
+              </p>
+            </div>
+
+            {cargandoTemp && tempBD.length === 0 ? (
+              <div className="rounded-2xl border border-white/10 bg-slate-900/50 p-6 text-center text-sm text-slate-400">
+                Cargando brigadas y entregas temporales…
+              </div>
+            ) : tempBD.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-white/15 p-6 text-center text-sm text-slate-400">
+                Por el momento no hay brigadas médicas ni entregas temporales activas registradas.
+              </div>
+            ) : (
+              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                {tempBD.map((ev) => {
+                  const esSalud = ev.tipo === 'brigada_medica';
+                  return (
+                    <article
+                      key={ev.id}
+                      className="rounded-2xl border border-white/10 bg-slate-900/80 p-4 shadow-lg"
+                    >
+                      <span
+                        className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wider ${
+                          esSalud
+                            ? 'bg-sky-500/20 text-sky-300'
+                            : 'bg-emerald-500/20 text-emerald-300'
+                        }`}
+                      >
+                        {ETIQUETA_TIPO_PUNTO[ev.tipo] || 'Atención temporal'}
+                      </span>
+                      <h3 className="mt-2 text-lg font-black text-slate-50">{ev.nombre}</h3>
+                      <p className="mt-1 text-sm font-semibold text-slate-200">
+                        {ev.canton} · {ev.sector}
+                      </p>
+                      <div className="mt-3 space-y-1.5 rounded-xl bg-slate-950/70 p-3 text-xs text-slate-300">
+                        <div>
+                          <b className="text-slate-100">Días y horario:</b>{' '}
+                          {ev.horario || 'Por confirmar'}
+                        </div>
+                        {ev.organizacion && (
+                          <div>
+                            <b className="text-slate-100">Responsable:</b> {ev.organizacion}
+                          </div>
+                        )}
+                        {ev.contacto && (
+                          <div>
+                            <b className="text-slate-100">Contacto:</b> {ev.contacto}
+                          </div>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+
+            <BarraPaginacion
+              pagina={paginaTemp}
+              totalPaginas={totalPaginasTemp}
+              totalRegistros={totalTempBD}
+              cargando={cargandoTemp}
+              onCambiar={setPaginaTemp}
+            />
           </div>
         </section>
 
