@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { InsigniaPrioridad } from './Marca.jsx';
 import { META_PRIORIDAD } from '../lib/prioridad.js';
 import {
   ETIQUETA_AGUA,
@@ -12,8 +11,13 @@ import {
 } from '../lib/reportes.js';
 import { CANTONES_OPCIONES } from '../lib/cantones.js';
 import { obtenerParroquiasCanton } from '../lib/parroquiasGuayaquil.js';
+import Icono from './Iconos.jsx';
 
 const TAMANO_PAGINA = 10;
+
+const CLASE_FOCO =
+  'transition focus:outline-none focus-visible:ring-2 focus-visible:ring-cian-claro focus-visible:ring-offset-2 focus-visible:ring-offset-pizarra active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50';
+const CLASE_CAMPO = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-cian-claro';
 
 const FILTROS_ESTADO = [
   ['todos', 'Todos'],
@@ -23,7 +27,6 @@ const FILTROS_ESTADO = [
 ];
 
 const FILTROS_SEMAFORO = [
-  ['todos', 'Todo semáforo'],
   ['rojo', 'Rojo'],
   ['amarillo', 'Amarillo'],
   ['verde', 'Verde'],
@@ -37,9 +40,15 @@ const MOTIVOS_RAPIDOS = [
 ];
 
 const ACCION = {
-  pendiente: { texto: 'Iniciar atención →', clase: 'bg-critico text-white' },
-  en_atencion: { texto: 'Marcar atendido ✓', clase: 'bg-urgente text-white' },
-  atendido: { texto: 'Reabrir ↺', clase: 'bg-slate-600 text-white' },
+  pendiente: { texto: 'Iniciar atención', icono: null, clase: 'bg-sky-500 text-slate-950 hover:bg-sky-400' },
+  en_atencion: { texto: 'Marcar atendido', icono: 'check', clase: 'bg-emerald-500 text-slate-950 hover:bg-emerald-400' },
+  atendido: { texto: 'Reabrir', icono: 'undo', clase: 'border border-white/15 text-slate-200 hover:bg-white/10' },
+};
+
+const PUNTO_ESTADO = {
+  pendiente: 'bg-slate-400',
+  en_atencion: 'bg-sky-400',
+  atendido: 'bg-emerald-400',
 };
 
 function haceCuanto(iso) {
@@ -49,10 +58,21 @@ function haceCuanto(iso) {
   return `hace ${Math.floor(min / 60)} h ${min % 60} min`;
 }
 
-export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccion }) {
+/**
+ * Los filtros de estado y semáforo viven en Dashboard para que las tarjetas
+ * de indicadores (Críticos, Urgentes, Preventivos, Atendidos) puedan activarlos.
+ */
+export default function PanelTriaje({
+  usuario,
+  reportes,
+  seleccionId,
+  onSeleccion,
+  filtroEstado,
+  setFiltroEstado,
+  filtroSemaforo,
+  setFiltroSemaforo,
+}) {
   const nav = useNavigate();
-  const [filtroEstado, setFiltroEstado] = useState('todos');
-  const [filtroSemaforo, setFiltroSemaforo] = useState('todos');
   const [filtroCanton, setFiltroCanton] = useState('todos');
   const [filtroParroquia, setFiltroParroquia] = useState('todas');
   const [busqueda, setBusqueda] = useState('');
@@ -61,6 +81,7 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
   const [cerrando, setCerrando] = useState(null);
   const [motivo, setMotivo] = useState('');
   const [guardando, setGuardando] = useState(false);
+  const listaRef = useRef(null);
 
   const opcionesCanton = useMemo(() => {
     const mapa = new Map(CANTONES_OPCIONES.map((c) => [c.nombre, c]));
@@ -76,6 +97,7 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
     () => (filtroCanton === 'todos' ? { urbanas: [], rurales: [] } : obtenerParroquiasCanton(filtroCanton)),
     [filtroCanton]
   );
+  const hayParroquias = parroquiasFiltro.urbanas.length > 0 || parroquiasFiltro.rurales.length > 0;
 
   const lista = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
@@ -107,11 +129,39 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
     }
   }, [paginaActual, totalPaginas]);
 
+  // Al elegir un reporte desde el mapa, salta a la página donde está su tarjeta.
+  useEffect(() => {
+    if (!seleccionId) return;
+    const idx = lista.findIndex((r) => r.id === seleccionId);
+    if (idx >= 0) setPaginaActual(Math.floor(idx / TAMANO_PAGINA) + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seleccionId]);
+
+  // Al cambiar de página vuelve arriba; luego deja visible la tarjeta seleccionada.
+  useEffect(() => {
+    listaRef.current?.scrollTo?.({ top: 0 });
+  }, [paginaActual]);
+
+  useEffect(() => {
+    if (!seleccionId) return;
+    document
+      .getElementById(`reporte-${seleccionId}`)
+      ?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }, [seleccionId, paginaActual]);
+
   const inicioIdx = (paginaActual - 1) * TAMANO_PAGINA;
   const paginaLista = useMemo(
     () => lista.slice(inicioIdx, inicioIdx + TAMANO_PAGINA),
     [lista, inicioIdx]
   );
+
+  const limpiarFiltros = () => {
+    setFiltroEstado('todos');
+    setFiltroSemaforo('todos');
+    setFiltroCanton('todos');
+    setFiltroParroquia('todas');
+    setBusqueda('');
+  };
 
   const alAvanzar = async (r) => {
     setAviso('');
@@ -142,28 +192,37 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
     nav('/reportar', { state: { reporte: r } });
   };
 
+  const claseSelect = `h-9 w-full min-w-0 rounded-md border border-white/10 bg-slate-900 px-2 text-xs font-medium text-humo lg:h-8 ${CLASE_CAMPO}`;
+
   return (
-    <div className="flex h-full min-h-0 flex-col bg-pizarra text-humo">
-      <div className="space-y-2.5 border-b border-white/10 p-3">
+    <div className="flex h-full min-h-0 flex-col bg-slate-950 text-humo">
+      <div className="space-y-2 border-b border-white/10 px-3 pb-3 pt-2.5">
         <div className="flex items-baseline justify-between gap-2">
-          <h2 className="text-lg font-black">
+          <h2 className="text-base font-extrabold">
             {usuario?.rol === 'admin' ? 'Todos los reportes' : 'Mis reportes'}
           </h2>
-          <span className="text-xs text-slate-400">
+          <span className="text-xs tabular-nums text-slate-400">
             {lista.length > 0
-              ? `${inicioIdx + 1}–${Math.min(inicioIdx + TAMANO_PAGINA, lista.length)} de ${lista.length}`
+              ? `${inicioIdx + 1}–${Math.min(inicioIdx + TAMANO_PAGINA, lista.length)} de ${lista.length} casos`
               : `0 de ${reportes.length} casos`}
           </span>
         </div>
 
-        <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Filtrar por estado">
+        <div
+          className="flex gap-0.5 rounded-lg border border-white/10 bg-slate-900 p-0.5"
+          role="group"
+          aria-label="Filtrar por estado"
+        >
           {FILTROS_ESTADO.map(([k, t]) => (
             <button
               key={k}
               type="button"
+              aria-pressed={filtroEstado === k}
               onClick={() => setFiltroEstado(k)}
-              className={`min-h-[40px] rounded-lg px-1 text-xs font-bold transition ${
-                filtroEstado === k ? 'bg-cian text-white' : 'bg-pizarra-700 text-slate-300 hover:bg-pizarra-600'
+              className={`h-8 flex-1 rounded-md px-1 text-xs font-semibold lg:h-7 ${CLASE_FOCO} ${
+                filtroEstado === k
+                  ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40'
+                  : 'text-slate-400 hover:text-slate-200'
               }`}
             >
               {t}
@@ -171,7 +230,7 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
           ))}
         </div>
 
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className={`grid gap-2 ${hayParroquias ? 'grid-cols-2' : 'grid-cols-1'}`}>
           <select
             value={filtroCanton}
             onChange={(e) => {
@@ -179,7 +238,7 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
               setFiltroParroquia('todas');
             }}
             aria-label="Filtrar por ubicación o cantón"
-            className="min-h-[42px] w-full rounded-lg bg-pizarra-700 px-3 text-sm font-semibold text-humo focus:outline-none focus:ring-2 focus:ring-cian"
+            className={claseSelect}
           >
             <option value="todos">Todos los cantones</option>
             {opcionesCanton.map((c) => (
@@ -189,63 +248,90 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
             ))}
           </select>
 
-          <select
-            value={filtroSemaforo}
-            onChange={(e) => setFiltroSemaforo(e.target.value)}
-            aria-label="Filtrar por código de semaforización"
-            className="min-h-[42px] w-full rounded-lg bg-pizarra-700 px-3 text-sm font-semibold text-humo focus:outline-none focus:ring-2 focus:ring-cian"
-          >
-            {FILTROS_SEMAFORO.map(([k, t]) => (
-              <option key={k} value={k}>{t}</option>
-            ))}
-          </select>
+          {hayParroquias && (
+            <select
+              value={filtroParroquia}
+              onChange={(e) => setFiltroParroquia(e.target.value)}
+              aria-label="Filtrar por parroquia"
+              className={claseSelect}
+            >
+              <option value="todas">Todas las parroquias</option>
+              {parroquiasFiltro.urbanas.length > 0 && (
+                <optgroup label="Parroquias Urbanas (16)">
+                  {parroquiasFiltro.urbanas.map((p) => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </optgroup>
+              )}
+              {parroquiasFiltro.rurales.length > 0 && (
+                <optgroup label="Parroquias Rurales (5)">
+                  {parroquiasFiltro.rurales.map((p) => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+          )}
         </div>
 
-        {(parroquiasFiltro.urbanas.length > 0 || parroquiasFiltro.rurales.length > 0) && (
-          <select
-            value={filtroParroquia}
-            onChange={(e) => setFiltroParroquia(e.target.value)}
-            aria-label="Filtrar por parroquia"
-            className="min-h-[42px] w-full rounded-lg bg-pizarra-700 px-3 text-sm font-semibold text-humo focus:outline-none focus:ring-2 focus:ring-cian"
-          >
-            <option value="todas">Todas las parroquias ({filtroCanton})</option>
-            {parroquiasFiltro.urbanas.length > 0 && (
-              <optgroup label="Parroquias Urbanas (16)">
-                {parroquiasFiltro.urbanas.map((p) => (
-                  <option key={p} value={p}>{p}</option>
-                ))}
-              </optgroup>
-            )}
-            {parroquiasFiltro.rurales.length > 0 && (
-              <optgroup label="Parroquias Rurales (5)">
-                {parroquiasFiltro.rurales.map((p) => (
-                  <option key={p} value={p}>{p}</option>
-                ))}
-              </optgroup>
-            )}
-          </select>
-        )}
+        <div className="flex items-center gap-1.5">
+          <label className="relative min-w-0 flex-1">
+            <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500">
+              <Icono n="search" size={14} />
+            </span>
+            <input
+              type="search"
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+              placeholder="Código, parroquia o sector"
+              aria-label="Buscar por código o ubicación"
+              className={`h-9 w-full rounded-md border border-white/10 bg-slate-900 pl-8 pr-2 text-xs text-humo placeholder:text-slate-500 lg:h-8 ${CLASE_CAMPO}`}
+            />
+          </label>
 
-        <input
-          type="search"
-          value={busqueda}
-          onChange={(e) => setBusqueda(e.target.value)}
-          placeholder="Buscar por código (PAS-0001), parroquia o sector..."
-          aria-label="Buscar por código o ubicación"
-          className="min-h-[42px] w-full rounded-lg bg-pizarra-700 px-3 text-sm text-humo placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-cian"
-        />
+          <div className="flex shrink-0 gap-1" role="group" aria-label="Filtrar por semáforo">
+            {FILTROS_SEMAFORO.map(([k, t]) => {
+              const activo = filtroSemaforo === k;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  title={t}
+                  aria-label={`Semáforo ${t}`}
+                  aria-pressed={activo}
+                  onClick={() => setFiltroSemaforo(activo ? 'todos' : k)}
+                  className={`grid h-9 w-9 place-items-center rounded-md border lg:h-8 lg:w-8 ${CLASE_FOCO} ${
+                    activo ? 'border-white/40 bg-white/10' : 'border-white/10 bg-slate-900 hover:bg-slate-800'
+                  } ${filtroSemaforo !== 'todos' && !activo ? 'opacity-50' : ''}`}
+                >
+                  <i className="h-3 w-3 rounded-full" style={{ background: META_PRIORIDAD[k]?.color }} />
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
         {aviso && (
-          <div role="status" className="rounded-lg bg-amber-950 px-3 py-2 text-xs font-semibold text-amber-200 ring-1 ring-amber-500/40">
+          <div
+            role="status"
+            className="rounded-md bg-amber-950 px-2.5 py-1.5 text-xs font-semibold text-amber-200 ring-1 ring-amber-500/40"
+          >
             {aviso}
           </div>
         )}
       </div>
 
-      <ul className="scroll-fino min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
+      <ul ref={listaRef} className="scroll-fino min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5 pb-24 lg:pb-2.5">
         {lista.length === 0 && (
-          <li className="rounded-xl bg-pizarra-700 p-6 text-center text-sm text-slate-300">
+          <li className="rounded-lg border border-dashed border-white/15 p-6 text-center text-sm text-slate-400">
             No hay reportes con estos filtros.
+            <button
+              type="button"
+              onClick={limpiarFiltros}
+              className={`mt-2 block w-full rounded-md py-1 text-xs font-bold text-cian-claro hover:text-white ${CLASE_FOCO}`}
+            >
+              Limpiar filtros
+            </button>
           </li>
         )}
         {paginaLista.map((r) => {
@@ -256,97 +342,120 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
           const codigoMostrado = etiquetaReporte(r);
           const usadas = r.edicionesRealizadas ?? 0;
           const permitidas = r.edicionesPermitidas ?? 3;
+          const detalle = [
+            r.parroquia,
+            `${r.personas} ${r.personas === 1 ? 'persona' : 'personas'}`,
+            ETIQUETA_AGUA[r.nivelAgua] || r.nivelAgua,
+          ]
+            .filter(Boolean)
+            .join(' · ');
 
           return (
             <li
               key={r.id}
-              className={`overflow-hidden rounded-xl bg-pizarra-700 transition ${
-                seleccionId === r.id ? 'ring-2 ring-cian-claro' : ''
-              } ${atendido ? 'opacity-65' : ''}`}
-              style={{ borderLeft: `6px solid ${meta.color}` }}
+              id={`reporte-${r.id}`}
+              className={`overflow-hidden rounded-lg border bg-slate-900/70 transition ${
+                seleccionId === r.id ? 'border-sky-400/70 ring-1 ring-sky-400/50' : 'border-white/10'
+              } ${atendido ? 'opacity-70' : ''}`}
+              style={{ boxShadow: `inset 3px 0 0 ${meta.color}` }}
             >
-              <button type="button" onClick={() => onSeleccion(r.id)} className="block w-full p-3 text-left">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <InsigniaPrioridad prioridad={r.prioridad} />
-                    <span className="text-sm font-bold">{codigoMostrado}</span>
-                  </div>
-                  <span className="text-[11px] text-slate-400">{haceCuanto(r.creado)}</span>
+              <button
+                type="button"
+                onClick={() => onSeleccion(r.id)}
+                aria-current={seleccionId === r.id}
+                className={`block w-full px-3.5 pb-2 pt-2.5 text-left ${CLASE_CAMPO}`}
+              >
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded bg-white/10 px-1.5 py-0.5 text-[11px] font-bold text-slate-100">
+                    <i className="h-2 w-2 rounded-full" style={{ background: meta.color }} />
+                    {meta.etiqueta}
+                  </span>
+                  <span className="text-sm font-extrabold">{codigoMostrado}</span>
+                  <span className="ml-auto text-[11px] tabular-nums text-slate-400">{haceCuanto(r.creado)}</span>
                 </div>
-                <div className="mt-1.5 text-base font-bold leading-tight">
+
+                <div className="mt-1.5 text-[15px] font-bold leading-snug text-slate-50">
                   {r.canton} · {r.sector}
                 </div>
-                <div className="mt-1 text-xs text-slate-300">
-                  {r.personas} {r.personas === 1 ? 'persona' : 'personas'} · {ETIQUETA_AGUA[r.nivelAgua] || r.nivelAgua}
+                <div className="mt-0.5 text-xs text-slate-400">
+                  {detalle}
                   {r.personasAtrapadas && <b className="text-red-400"> · ATRAPADAS</b>}
                 </div>
-                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
-                  <span className="rounded bg-pizarra px-2 py-0.5 font-semibold text-slate-200">
+
+                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+                  <span className="inline-flex items-center gap-1.5 rounded bg-slate-800 px-2 py-0.5 text-slate-200">
+                    <i className={`h-1.5 w-1.5 rounded-full ${PUNTO_ESTADO[r.estado] || 'bg-slate-400'}`} />
                     {ETIQUETA_ESTADO[r.estado] || r.estado}
                   </span>
                   {usuario?.rol !== 'admin' && (
-                    <span className="rounded bg-pizarra px-2 py-0.5 font-semibold text-slate-300">
+                    <span className="rounded bg-slate-800 px-2 py-0.5 text-slate-300">
                       Ediciones: {usadas}/{permitidas}
                     </span>
                   )}
                   {r.solicitudEdicion && (
-                    <span className="rounded bg-amber-900 px-2 py-0.5 font-semibold text-amber-200">
-                      Solicitud pendiente
-                    </span>
+                    <span className="rounded bg-violet-500/15 px-2 py-0.5 text-violet-300">Solicitud pendiente</span>
                   )}
                   {!r.sincronizado && (
-                    <span className="rounded bg-amber-900 px-2 py-0.5 font-semibold text-amber-300">
+                    <span className="rounded bg-amber-500/15 px-2 py-0.5 text-amber-300">
                       Pendiente de sincronizar
                     </span>
                   )}
                 </div>
                 {atendido && r.motivoCierre && (
-                  <div className="mt-1.5 rounded bg-pizarra px-2 py-1 text-xs text-slate-300">
+                  <div className="mt-2 rounded bg-slate-800 px-2 py-1 text-xs text-slate-300">
                     <b>Cierre:</b> {r.motivoCierre}
                   </div>
                 )}
               </button>
 
-              <div className="flex flex-wrap gap-2 px-3 pb-3">
+              <div className="flex items-center gap-1.5 border-t border-white/5 bg-black/20 px-2.5 py-2">
                 <button
                   type="button"
                   onClick={() => abrirEdicion(r)}
-                  className="min-h-[42px] rounded-lg bg-white/10 px-3 text-xs font-extrabold text-humo hover:bg-white/20"
+                  aria-label={`Editar ${codigoMostrado}`}
+                  title="Editar"
+                  className={`flex h-9 w-9 items-center justify-center gap-1.5 rounded-md text-xs font-semibold text-slate-300 hover:bg-white/10 hover:text-white lg:h-8 lg:w-auto lg:px-2.5 ${CLASE_FOCO}`}
                 >
-                  ✎ Editar
+                  <Icono n="edit" size={15} />
+                  <span className="hidden lg:inline">Editar</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => nav(`/seguimiento/${r.id}`)}
                   disabled={r.pendienteCreacion}
-                  className="min-h-[42px] rounded-lg bg-white/10 px-3 text-xs font-extrabold text-humo hover:bg-white/20 disabled:opacity-50"
+                  aria-label={`Seguimiento de ${codigoMostrado}`}
+                  title="Seguimiento"
+                  className={`flex h-9 w-9 items-center justify-center gap-1.5 rounded-md text-xs font-semibold text-slate-300 hover:bg-white/10 hover:text-white lg:h-8 lg:w-auto lg:px-2.5 ${CLASE_FOCO}`}
                 >
-                  🤝 Seguimiento
+                  <Icono n="activity" size={15} />
+                  <span className="hidden lg:inline">Seguimiento</span>
                 </button>
-
-                {acc && puedeAvanzar ? (
-                  <button
-                    type="button"
-                    onClick={() => alAvanzar(r)}
-                    className={`min-h-[42px] flex-1 rounded-lg px-3 text-xs font-extrabold transition hover:brightness-110 active:scale-[0.98] sm:text-sm ${acc.clase}`}
-                  >
-                    {acc.texto}
-                  </button>
-                ) : (
-                  <span className="flex min-h-[42px] flex-1 items-center justify-center rounded-lg bg-pizarra px-2 text-xs font-semibold text-slate-400">
-                    {r.pendienteCreacion ? 'Sincroniza para estado' : 'Cerrado (solo admin reabre)'}
-                  </span>
-                )}
 
                 {r.telefono && (
                   <a
                     href={`tel:${r.telefono}`}
                     aria-label={`Llamar a ${r.contacto || codigoMostrado}`}
-                    className="flex min-h-[42px] w-11 items-center justify-center rounded-lg bg-pizarra text-base hover:bg-pizarra-600"
+                    title={`Llamar · ${r.telefono}`}
+                    className={`flex h-9 w-9 items-center justify-center rounded-md text-slate-300 hover:bg-white/10 hover:text-white lg:h-8 lg:w-8 ${CLASE_FOCO}`}
                   >
-                    📞
+                    <Icono n="phone" size={15} />
                   </a>
+                )}
+
+                {acc && puedeAvanzar ? (
+                  <button
+                    type="button"
+                    onClick={() => alAvanzar(r)}
+                    className={`flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-bold lg:ml-auto lg:h-8 lg:flex-none ${CLASE_FOCO} ${acc.clase}`}
+                  >
+                    {acc.icono && <Icono n={acc.icono} size={14} />}
+                    {acc.texto}
+                  </button>
+                ) : (
+                  <span className="flex h-9 flex-1 items-center justify-center rounded-md bg-slate-800 px-2 text-xs font-semibold text-slate-400 lg:ml-auto lg:h-8 lg:flex-none">
+                    {r.pendienteCreacion ? 'Sincroniza para estado' : 'Cerrado (solo admin reabre)'}
+                  </span>
                 )}
               </div>
             </li>
@@ -357,26 +466,28 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
       {totalPaginas > 1 && (
         <nav
           aria-label="Paginación de reportes"
-          className="flex items-center justify-between gap-2 border-t border-white/10 bg-pizarra px-3 py-2 text-xs"
+          className="flex items-center justify-between gap-2 border-t border-white/10 bg-slate-950 px-3 py-2"
         >
           <button
             type="button"
             disabled={paginaActual <= 1}
             onClick={() => setPaginaActual((p) => Math.max(1, p - 1))}
-            className="min-h-[36px] rounded-lg bg-pizarra-700 px-3 font-extrabold text-humo hover:bg-pizarra-600 disabled:cursor-not-allowed disabled:opacity-40"
+            className={`flex h-9 items-center gap-1 rounded-md border border-white/10 bg-slate-900 pl-2 pr-3 text-xs font-semibold text-slate-200 hover:bg-slate-800 lg:h-8 ${CLASE_FOCO}`}
           >
-            ← Anterior
+            <Icono n="chev" size={14} className="rotate-90" />
+            Anterior
           </button>
-          <span className="font-bold text-slate-300 tabular-nums">
+          <span className="text-xs font-semibold tabular-nums text-slate-400">
             Pág. {paginaActual} / {totalPaginas}
           </span>
           <button
             type="button"
             disabled={paginaActual >= totalPaginas}
             onClick={() => setPaginaActual((p) => Math.min(totalPaginas, p + 1))}
-            className="min-h-[36px] rounded-lg bg-pizarra-700 px-3 font-extrabold text-humo hover:bg-pizarra-600 disabled:cursor-not-allowed disabled:opacity-40"
+            className={`flex h-9 items-center gap-1 rounded-md border border-white/10 bg-slate-900 pl-3 pr-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 lg:h-8 ${CLASE_FOCO}`}
           >
-            Siguiente →
+            Siguiente
+            <Icono n="chev" size={14} className="-rotate-90" />
           </button>
         </nav>
       )}
@@ -386,15 +497,18 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
           className="fixed inset-0 z-[1300] flex items-end justify-center bg-black/70 p-3 sm:items-center"
           role="dialog"
           aria-modal="true"
+          aria-labelledby="titulo-cerrar-reporte"
           onClick={() => !guardando && setCerrando(null)}
         >
           <form
             onSubmit={confirmarCierre}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md space-y-3 rounded-2xl bg-white p-4 text-pizarra shadow-xl"
+            className="w-full max-w-md space-y-3 rounded-2xl border border-white/10 bg-slate-900 p-4 text-humo shadow-2xl"
           >
-            <h3 className="text-lg font-black">Cerrar {etiquetaReporte(cerrando)}</h3>
-            <p className="text-sm text-slate-600">
+            <h3 id="titulo-cerrar-reporte" className="text-lg font-black">
+              Cerrar {etiquetaReporte(cerrando)}
+            </h3>
+            <p className="text-sm text-slate-400">
               Indica por qué se marca como atendido. Solo un administrador podrá reabrirlo.
             </p>
             <div className="flex flex-wrap gap-1.5">
@@ -403,7 +517,7 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
                   key={m}
                   type="button"
                   onClick={() => setMotivo(m)}
-                  className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-200"
+                  className={`rounded-md bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 ${CLASE_FOCO}`}
                 >
                   {m}
                 </button>
@@ -419,25 +533,33 @@ export default function PanelTriaje({ usuario, reportes, seleccionId, onSeleccio
                 value={motivo}
                 onChange={(e) => setMotivo(e.target.value)}
                 placeholder="Motivo de cierre (obligatorio)"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                aria-label="Motivo de cierre"
+                className={`w-full rounded-lg border border-white/15 bg-slate-950 px-3 py-2 text-sm text-humo placeholder:text-slate-500 ${CLASE_CAMPO}`}
               />
-              <p className="text-right text-xs text-slate-500">{motivo.length}/500</p>
+              <p className="text-right text-xs tabular-nums text-slate-500">{motivo.length}/500</p>
             </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 disabled={guardando}
                 onClick={() => setCerrando(null)}
-                className="rounded-xl bg-slate-100 px-4 py-2.5 text-sm font-bold text-slate-700"
+                className={`h-10 rounded-lg bg-slate-800 px-4 text-sm font-semibold text-slate-200 hover:bg-slate-700 ${CLASE_FOCO}`}
               >
                 Cancelar
               </button>
               <button
                 type="submit"
                 disabled={guardando || motivo.trim().length < 3}
-                className="rounded-xl bg-urgente px-4 py-2.5 text-sm font-extrabold text-white disabled:opacity-50"
+                className={`flex h-10 items-center gap-1.5 rounded-lg bg-emerald-500 px-4 text-sm font-bold text-slate-950 hover:bg-emerald-400 ${CLASE_FOCO}`}
               >
-                {guardando ? 'Cerrando…' : 'Marcar atendido ✓'}
+                {guardando ? (
+                  'Cerrando…'
+                ) : (
+                  <>
+                    <Icono n="check" size={15} />
+                    Marcar atendido
+                  </>
+                )}
               </button>
             </div>
           </form>

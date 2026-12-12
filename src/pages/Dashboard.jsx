@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth, ETIQUETA_ROL } from '../lib/auth.js';
 import {
@@ -17,22 +17,172 @@ import { LogoPAS, NombrePAS, InsigniaModoDatos } from '../components/Marca.jsx';
 import MapaMonitoreo from '../components/MapaMonitoreo.jsx';
 import TimelineWRF from '../components/TimelineWRF.jsx';
 import PanelTriaje from '../components/PanelTriaje.jsx';
+import Icono from '../components/Iconos.jsx';
 
-function Kpi({ titulo, valor, color, texto = 'text-white', sub }) {
+const CLASE_FOCO =
+  'transition focus:outline-none focus-visible:ring-2 focus-visible:ring-cian-claro focus-visible:ring-offset-2 focus-visible:ring-offset-pizarra active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50';
+
+const KPIS = [
+  { clave: 'rojo', campo: 'criticos', titulo: 'Críticos', sub: 'Atención inmediata', color: '#EF4444', texto: 'text-red-400', fondoActivo: 'bg-red-500/10' },
+  { clave: 'amarillo', campo: 'urgentes', titulo: 'Urgentes', sub: 'Atención prioritaria', color: '#F59E0B', texto: 'text-amber-400', fondoActivo: 'bg-amber-500/10' },
+  { clave: 'verde', campo: 'preventivos', titulo: 'Preventivos', sub: 'Monitoreo', color: '#22C55E', texto: 'text-emerald-400', fondoActivo: 'bg-emerald-500/10' },
+  { clave: 'atendido', campo: 'atendidos', titulo: 'Atendidos', sub: 'Casos cerrados', color: '#38BDF8', texto: 'text-sky-400', fondoActivo: 'bg-sky-500/10' },
+];
+
+const ITEMS_NUEVO = [
+  { to: '/reportar', icono: 'flag', titulo: 'Nuevo reporte', desc: 'Registrar una emergencia con ubicación y personas afectadas' },
+  { to: '/puntos-seguros', icono: 'home', titulo: 'Nuevo punto seguro', desc: 'Agregar un albergue o centro de acopio al mapa' },
+  { to: '/entidades', icono: 'building', titulo: 'Nueva entidad', desc: 'Dar de alta una institución de respuesta', soloAdmin: true },
+];
+
+const TONO_SYNC = {
+  rojo: { caja: 'border-red-500/50 bg-red-500/15 text-red-200', punto: 'bg-red-400', hover: 'hover:bg-red-500/25' },
+  ambar: { caja: 'border-amber-500/50 bg-amber-500/15 text-amber-200', punto: 'bg-amber-400', hover: 'hover:bg-amber-500/25' },
+  ok: { caja: 'border-white/10 bg-slate-900 text-slate-300', punto: 'bg-emerald-400', hover: '' },
+};
+
+const iniciales = (nombre = '') =>
+  nombre
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? '')
+    .join('') || '?';
+
+/** Cierra un menú al hacer clic fuera (del elemento con data-menu="<nombre>") o con Escape. */
+function useCierreExterno(abierto, cerrar, nombre) {
+  useEffect(() => {
+    if (!abierto) return undefined;
+    const fuera = (e) => {
+      if (!e.target.closest?.(`[data-menu="${nombre}"]`)) cerrar();
+    };
+    const esc = (e) => {
+      if (e.key === 'Escape') cerrar();
+    };
+    document.addEventListener('pointerdown', fuera);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('pointerdown', fuera);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [abierto, cerrar, nombre]);
+}
+
+function Kpi({ def, valor, activo, onClick, compacto = false }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={activo}
+      aria-label={`${def.titulo}: ${valor}. ${activo ? 'Quitar filtro' : 'Filtrar la lista'}`}
+      className={`relative flex min-w-0 items-center rounded-lg border text-left ${CLASE_FOCO} ${
+        compacto ? 'shrink-0 snap-start gap-2 py-1.5 pl-3 pr-3.5' : 'gap-3.5 px-4 py-2'
+      } ${activo ? `${def.fondoActivo} border-white/30` : 'border-white/10 bg-slate-900/70 hover:bg-slate-900'}`}
+      style={{ boxShadow: `inset 3px 0 0 ${def.color}${activo ? `, 0 0 0 1px ${def.color}66` : ''}` }}
+    >
+      <span
+        className={`font-black leading-none tabular-nums ${def.texto} ${compacto ? 'text-2xl' : 'text-3xl xl:text-4xl'}`}
+      >
+        {valor}
+      </span>
+      <span className="min-w-0 leading-tight">
+        <span className={`block truncate font-semibold text-slate-100 ${compacto ? 'text-xs' : 'text-sm'}`}>
+          {def.titulo}
+        </span>
+        {!compacto && <span className="block truncate text-xs text-slate-400">{def.sub}</span>}
+      </span>
+      {def.clave === 'rojo' && valor > 0 && (
+        <i
+          aria-hidden="true"
+          className={`absolute h-2 w-2 animate-pulse rounded-full bg-red-500 motion-reduce:animate-none ${
+            compacto ? 'right-1.5 top-1.5' : 'right-3 top-3'
+          }`}
+        />
+      )}
+      {activo && !compacto && (
+        <span className="absolute bottom-1.5 right-3 text-[10px] font-semibold text-slate-300">Filtrando</span>
+      )}
+    </button>
+  );
+}
+
+function MenuUsuario({ usuario, esAdmin, modo, movil, onCerrar, onSalir }) {
+  const claseItem = `flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm font-medium text-slate-200 hover:bg-white/10 focus:bg-white/10 focus:outline-none`;
   return (
     <div
-      className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-3 py-2 shadow-sm ring-1 ring-white/10"
-      style={{ background: color }}
+      role="menu"
+      aria-label="Cuenta"
+      className="absolute right-0 top-full z-[1100] mt-2 w-60 rounded-xl border border-white/10 bg-slate-900 p-1.5 text-humo shadow-2xl"
     >
-      <div className={`text-2xl font-black leading-none tabular-nums sm:text-4xl ${texto}`}>
-        {valor}
+      <div className="px-2.5 pb-2 pt-1.5">
+        <div className="text-sm font-semibold">{usuario?.nombre}</div>
+        <div className="text-xs text-cian-claro">{ETIQUETA_ROL[usuario?.rol]}</div>
+        {movil && (
+          <div className="mt-2">
+            <InsigniaModoDatos modo={modo} />
+          </div>
+        )}
       </div>
-      <div className={`min-w-0 leading-tight ${texto}`}>
-        <div className="truncate text-xs font-extrabold uppercase tracking-wide sm:text-sm">
-          {titulo}
+      <div className="border-t border-white/10 pt-1">
+        {esAdmin && (
+          <Link to="/admin" role="menuitem" onClick={onCerrar} className={claseItem}>
+            <Icono n="sliders" size={16} />
+            Administración
+          </Link>
+        )}
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onCerrar();
+            onSalir();
+          }}
+          className={`${claseItem} text-red-300`}
+        >
+          <Icono n="logout" size={16} />
+          Cerrar sesión
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function FabNuevo({ abierto, setAbierto, items }) {
+  return (
+    <div className="relative">
+      {abierto && (
+        <div
+          role="menu"
+          aria-label="Opciones para crear o registrar"
+          className="absolute bottom-full right-0 mb-2 flex flex-col items-end gap-2"
+        >
+          {[...items].reverse().map((i) => (
+            <Link
+              key={i.to}
+              to={i.to}
+              role="menuitem"
+              onClick={() => setAbierto(false)}
+              className={`flex h-11 items-center gap-2.5 whitespace-nowrap rounded-full border border-white/15 bg-slate-900 pl-3 pr-4 text-sm font-semibold text-humo shadow-xl ${CLASE_FOCO}`}
+            >
+              <span className="text-sky-300">
+                <Icono n={i.icono} size={18} />
+              </span>
+              {i.titulo}
+            </Link>
+          ))}
         </div>
-        <div className="hidden truncate text-[11px] opacity-90 sm:block">{sub}</div>
-      </div>
+      )}
+      <button
+        type="button"
+        onClick={() => setAbierto(!abierto)}
+        aria-expanded={abierto}
+        aria-haspopup="menu"
+        aria-label="Nuevo: crear un registro"
+        className={`flex h-12 items-center gap-2 rounded-full bg-sky-500 pl-4 pr-5 text-sm font-bold text-slate-950 shadow-xl shadow-sky-500/30 hover:bg-sky-400 ${CLASE_FOCO}`}
+      >
+        <Icono n="plus" size={20} className={`transition ${abierto ? 'rotate-45' : ''}`} />
+        Nuevo
+      </button>
     </div>
   );
 }
@@ -62,13 +212,19 @@ export default function Dashboard() {
   const [vistaMovil, setVistaMovil] = useState('mapa'); // mapa | reportes
   const [enLinea, setEnLinea] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
   const [menuCrearAbierto, setMenuCrearAbierto] = useState(false);
-  const [menuAdminAbierto, setMenuAdminAbierto] = useState(false);
-  const menuCrearRef = useRef(null);
-  const menuAdminRef = useRef(null);
+  const [menuUsuarioAbierto, setMenuUsuarioAbierto] = useState(false);
+  const [filtroEstado, setFiltroEstado] = useState('todos');
+  const [filtroSemaforo, setFiltroSemaforo] = useState('todos');
 
   const kpis = useMemo(() => calcularKpis(reportes), [reportes]);
   const esAdmin = usuario?.rol === 'admin';
   const totalPendientes = estadoSync.pendientes + estadoSync.rechazadas;
+  const itemsNuevo = ITEMS_NUEVO.filter((i) => !i.soloAdmin || esAdmin);
+
+  const cerrarCrear = useCallback(() => setMenuCrearAbierto(false), []);
+  const cerrarUsuario = useCallback(() => setMenuUsuarioAbierto(false), []);
+  useCierreExterno(menuCrearAbierto, cerrarCrear, 'crear');
+  useCierreExterno(menuUsuarioAbierto, cerrarUsuario, 'usuario');
 
   useEffect(() => {
     const on = () => setEnLinea(true);
@@ -80,38 +236,6 @@ export default function Dashboard() {
       window.removeEventListener('offline', off);
     };
   }, []);
-
-  useEffect(() => {
-    if (!menuCrearAbierto && !menuAdminAbierto) return;
-    const onClickFuera = (e) => {
-      if (
-        menuCrearAbierto &&
-        menuCrearRef.current &&
-        !menuCrearRef.current.contains(e.target)
-      ) {
-        setMenuCrearAbierto(false);
-      }
-      if (
-        menuAdminAbierto &&
-        menuAdminRef.current &&
-        !menuAdminRef.current.contains(e.target)
-      ) {
-        setMenuAdminAbierto(false);
-      }
-    };
-    const onEsc = (e) => {
-      if (e.key === 'Escape') {
-        setMenuCrearAbierto(false);
-        setMenuAdminAbierto(false);
-      }
-    };
-    document.addEventListener('mousedown', onClickFuera);
-    document.addEventListener('keydown', onEsc);
-    return () => {
-      document.removeEventListener('mousedown', onClickFuera);
-      document.removeEventListener('keydown', onEsc);
-    };
-  }, [menuCrearAbierto, menuAdminAbierto]);
 
   const maxMm = useMemo(() => (clima.wrf ? maximoPaso(clima.wrf, paso) : 0), [clima.wrf, paso]);
 
@@ -136,227 +260,305 @@ export default function Dashboard() {
     await sincronizarCola();
   };
 
+  // Indicadores que también funcionan como filtros rápidos del panel de reportes.
+  const kpiActivo = (k) =>
+    k === 'atendido'
+      ? filtroEstado === 'atendido' && filtroSemaforo === 'todos'
+      : filtroSemaforo === k && filtroEstado === 'todos';
+
+  const alternarKpi = (k) => {
+    if (kpiActivo(k)) {
+      setFiltroEstado('todos');
+      setFiltroSemaforo('todos');
+      return;
+    }
+    if (k === 'atendido') {
+      setFiltroEstado('atendido');
+      setFiltroSemaforo('todos');
+    } else {
+      setFiltroEstado('todos');
+      setFiltroSemaforo(k);
+    }
+    setMapaPantallaCompleta(false);
+    setVistaMovil('reportes');
+  };
+
+  const textoSync = estadoSync.sincronizando
+    ? 'Sincronizando…'
+    : estadoSync.rechazadas > 0
+      ? `Reintentar (${estadoSync.rechazadas})`
+      : estadoSync.pendientes > 0
+        ? `Sincronizar (${estadoSync.pendientes})`
+        : 'Sincronizado';
+
+  const mostrarBotonSync = enLinea && (totalPendientes > 0 || estadoSync.sincronizando);
+  const etiquetaEstado = !enLinea
+    ? totalPendientes > 0
+      ? `Sin conexión · ${totalPendientes} en cola`
+      : 'Sin conexión'
+    : mostrarBotonSync
+      ? textoSync
+      : 'En línea · Sincronizado';
+  const etiquetaCorta = !enLinea ? 'Sin conexión' : mostrarBotonSync ? textoSync : 'En línea';
+  const tono =
+    enLinea && estadoSync.rechazadas > 0 ? 'rojo' : !enLinea || totalPendientes > 0 ? 'ambar' : 'ok';
+
+  const pastillaSync = (compacta) => {
+    const t = TONO_SYNC[tono];
+    const contenido = (
+      <>
+        <i className={`h-2 w-2 shrink-0 rounded-full ${t.punto}`} />
+        <span className="truncate">{compacta ? etiquetaCorta : etiquetaEstado}</span>
+      </>
+    );
+    const base = `flex h-9 items-center gap-2 rounded-md border px-3 text-xs font-semibold ${t.caja} ${
+      compacta ? 'max-w-[9.5rem]' : ''
+    }`;
+    return mostrarBotonSync ? (
+      <button
+        type="button"
+        onClick={manejarSincronizar}
+        disabled={estadoSync.sincronizando}
+        aria-label={`Estado de sincronización: ${etiquetaEstado}`}
+        className={`${base} ${t.hover} ${CLASE_FOCO}`}
+      >
+        {contenido}
+      </button>
+    ) : (
+      <span className={base}>{contenido}</span>
+    );
+  };
+
   const enPantallaCompletaMovil = vistaMovil === 'mapa' && mapaPantallaCompleta;
 
   return (
-    <div className="flex min-h-dvh flex-col bg-pizarra text-humo lg:h-dvh lg:overflow-hidden">
-      {!enPantallaCompletaMovil && (
-        <header className="shrink-0 border-b border-white/10 bg-pizarra shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-            <div className="flex items-center gap-2.5">
-              <LogoPAS tamano={34} />
-              <NombrePAS subtitulo={false} />
-              <span className="hidden rounded-md bg-pizarra-700 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-cian-claro ring-1 ring-white/10 md:inline-block">
-                Centro de Monitoreo
-              </span>
+    <div className="flex h-dvh flex-col overflow-hidden bg-slate-950 text-humo">
+      <span role="status" aria-live="polite" className="sr-only">
+        {etiquetaEstado}
+      </span>
+
+      {/* ───── Cabecera de escritorio ───── */}
+      <header className="relative z-[1100] hidden shrink-0 border-b border-white/10 bg-slate-950 lg:block">
+        <div className="flex h-14 items-stretch gap-6 px-4">
+          <div className="flex items-center gap-2.5">
+            <LogoPAS tamano={32} />
+            <NombrePAS subtitulo={false} />
+            <span className="hidden text-xs font-medium text-cian-claro xl:block">Centro de monitoreo</span>
+          </div>
+
+          <nav aria-label="Principal" className="flex items-stretch gap-1">
+            <span
+              aria-current="page"
+              className="flex items-center gap-2 border-b-2 border-sky-400 px-3 text-sm font-semibold text-white"
+            >
+              <Icono n="map" size={16} />
+              Monitoreo
+            </span>
+            <Link
+              to="/pre-alertas"
+              aria-label={`Pre-alertas (${preAlertas.length})`}
+              className={`flex items-center gap-2 border-b-2 border-transparent px-3 text-sm font-semibold text-slate-300 hover:text-white ${CLASE_FOCO}`}
+            >
+              <Icono n="bell" size={16} />
+              Pre-alertas
+              {preAlertas.length > 0 && (
+                <span className="grid h-5 min-w-5 place-items-center rounded-full bg-violet-500 px-1.5 text-[11px] font-bold tabular-nums text-white">
+                  {preAlertas.length}
+                </span>
+              )}
+            </Link>
+          </nav>
+
+          <div className="ml-auto flex items-center gap-2">
+            <div className="hidden xl:block">
+              <InsigniaModoDatos modo={clima.modo} />
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              <InsigniaModoDatos modo={clima.modo} />
+            {pastillaSync(false)}
 
-              <span
-                role="status"
-                aria-live="polite"
-                className={`inline-flex min-h-[36px] items-center rounded-full px-3 text-xs font-bold ring-1 ${
-                  enLinea
-                    ? 'bg-emerald-950/80 text-emerald-200 ring-emerald-500/30'
-                    : 'bg-amber-950/90 text-amber-200 ring-amber-500/40'
-                }`}
-              >
-                {enLinea ? 'En línea' : 'Sin conexión'}
-              </span>
-
+            <div data-menu="crear" className="relative">
               <button
                 type="button"
-                onClick={manejarSincronizar}
-                disabled={estadoSync.sincronizando || !enLinea || totalPendientes === 0}
-                aria-label={
-                  estadoSync.rechazadas > 0
-                    ? `Reintentar ${estadoSync.rechazadas} reportes rechazados`
-                    : totalPendientes > 0
-                      ? `Sincronizar ${estadoSync.pendientes} reportes pendientes`
-                      : 'Reportes sincronizados'
-                }
-                className={`inline-flex min-h-[36px] items-center rounded-xl px-3 text-xs font-extrabold transition active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-cian-claro disabled:cursor-not-allowed disabled:opacity-55 sm:text-sm ${
-                  estadoSync.rechazadas > 0
-                    ? 'bg-critico text-white hover:brightness-110'
-                    : totalPendientes > 0
-                      ? 'bg-urgente text-white hover:brightness-110'
-                      : 'bg-pizarra-700 text-slate-300 hover:bg-pizarra-600'
-                }`}
+                onClick={() => setMenuCrearAbierto((v) => !v)}
+                aria-expanded={menuCrearAbierto}
+                aria-haspopup="menu"
+                aria-label="Nuevo: crear un registro"
+                className={`flex h-9 items-center gap-1.5 rounded-md bg-sky-500 pl-3 pr-2.5 text-sm font-bold text-slate-950 shadow-lg shadow-sky-500/20 hover:bg-sky-400 ${CLASE_FOCO}`}
               >
-                {estadoSync.sincronizando
-                  ? 'Sincronizando…'
-                  : estadoSync.rechazadas > 0
-                    ? `Reintentar (${estadoSync.rechazadas})`
-                    : estadoSync.pendientes > 0
-                      ? `Sincronizar (${estadoSync.pendientes})`
-                      : 'Sincronizado'}
+                <Icono n="plus" size={16} />
+                Nuevo
+                <Icono n="chev" size={15} className={`transition ${menuCrearAbierto ? 'rotate-180' : ''}`} />
               </button>
 
-              <span className="inline-flex min-h-[36px] items-center rounded-xl bg-pizarra-700 px-3 text-xs ring-1 ring-white/10 sm:text-sm">
-                <b>{usuario?.nombre}</b>
-                <span className="mx-1.5 text-slate-500">·</span>
-                <span className="font-semibold text-cian-claro">{ETIQUETA_ROL[usuario?.rol]}</span>
-              </span>
-
-              {esAdmin && (
-                <div ref={menuAdminRef} className="relative">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuAdminAbierto((v) => !v);
-                      setMenuCrearAbierto(false);
-                    }}
-                    aria-expanded={menuAdminAbierto}
-                    aria-haspopup="menu"
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-pizarra-700 px-3 text-xs font-bold text-humo ring-1 ring-white/10 transition hover:bg-pizarra-600 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-cian-claro sm:text-sm"
-                  >
-                    <span>⚙ Gestión</span>
-                    <span aria-hidden="true">{menuAdminAbierto ? '▴' : '▾'}</span>
-                  </button>
-
-                  {menuAdminAbierto && (
-                    <div
-                      role="menu"
-                      aria-label="Opciones de administración"
-                      className="absolute right-0 z-[1150] mt-1.5 w-52 rounded-xl bg-pizarra-700 p-1.5 text-humo shadow-2xl ring-1 ring-white/15"
+              {menuCrearAbierto && (
+                <div
+                  role="menu"
+                  aria-label="Opciones para crear o registrar"
+                  className="absolute right-0 top-full z-[1100] mt-2 w-72 rounded-xl border border-white/10 bg-slate-900 p-1.5 text-humo shadow-2xl"
+                >
+                  {itemsNuevo.map((i) => (
+                    <Link
+                      key={i.to}
+                      to={i.to}
+                      role="menuitem"
+                      onClick={cerrarCrear}
+                      className="flex items-start gap-3 rounded-lg p-2.5 hover:bg-white/10 focus:bg-white/10 focus:outline-none"
                     >
-                      <Link
-                        to="/entidades"
-                        role="menuitem"
-                        onClick={() => setMenuAdminAbierto(false)}
-                        className="flex min-h-[40px] items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-humo transition hover:bg-pizarra-600 focus:bg-pizarra-600 focus:outline-none sm:text-sm"
-                      >
-                        <span aria-hidden="true">🏢</span>
-                        <span>Nueva Entidad</span>
-                      </Link>
-                      <Link
-                        to="/admin"
-                        role="menuitem"
-                        onClick={() => setMenuAdminAbierto(false)}
-                        className="flex min-h-[40px] items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-humo transition hover:bg-pizarra-600 focus:bg-pizarra-600 focus:outline-none sm:text-sm"
-                      >
-                        <span aria-hidden="true">⚙</span>
-                        <span>Administración</span>
-                      </Link>
-                    </div>
-                  )}
+                      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-sky-500/15 text-sky-300">
+                        <Icono n={i.icono} size={18} />
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-sm font-semibold text-slate-50">{i.titulo}</span>
+                        <span className="block text-xs leading-snug text-slate-400">{i.desc}</span>
+                      </span>
+                    </Link>
+                  ))}
                 </div>
               )}
+            </div>
 
+            <div data-menu="usuario" className="relative">
               <button
                 type="button"
-                onClick={salir}
-                className="inline-flex min-h-[36px] items-center rounded-xl bg-white/10 px-3 text-xs font-bold text-humo transition hover:bg-white/20 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-cian-claro sm:text-sm"
+                onClick={() => setMenuUsuarioAbierto((v) => !v)}
+                aria-expanded={menuUsuarioAbierto}
+                aria-haspopup="menu"
+                aria-label={`Cuenta de ${usuario?.nombre ?? 'usuario'}`}
+                className={`flex h-9 items-center gap-2 rounded-md border border-white/10 bg-slate-900 pl-1.5 pr-2 hover:bg-slate-800 ${CLASE_FOCO}`}
               >
-                Cerrar sesión
+                <span className="grid h-6 w-6 place-items-center rounded-full bg-sky-500/20 text-[11px] font-bold text-sky-200">
+                  {iniciales(usuario?.nombre)}
+                </span>
+                <span className="hidden text-left leading-tight xl:block">
+                  <span className="block text-xs font-semibold">{usuario?.nombre}</span>
+                  <span className="block text-[10px] text-cian-claro">{ETIQUETA_ROL[usuario?.rol]}</span>
+                </span>
+                <Icono n="chev" size={14} />
               </button>
+              {menuUsuarioAbierto && (
+                <MenuUsuario
+                  usuario={usuario}
+                  esAdmin={esAdmin}
+                  modo={clima.modo}
+                  onCerrar={cerrarUsuario}
+                  onSalir={salir}
+                />
+              )}
             </div>
           </div>
+        </div>
 
-          <div className="flex flex-col gap-2 px-3 pb-2.5 xl:flex-row xl:items-stretch">
-            <div className="grid min-w-0 flex-1 grid-cols-2 gap-1.5 sm:gap-2 lg:grid-cols-4">
-              <Kpi titulo="Críticos" valor={kpis.criticos} color="#DC2626" sub="Atención inmediata" />
-              <Kpi titulo="Urgentes" valor={kpis.urgentes} color="#D97706" sub="Atención prioritaria" />
-              <Kpi titulo="Preventivos" valor={kpis.preventivos} color="#16A34A" sub="Monitoreo" />
-              <Kpi titulo="Atendidos" valor={kpis.atendidos} color="#0284C7" sub="Casos cerrados" />
-            </div>
+        <div
+          role="group"
+          aria-label="Indicadores de reportes"
+          className="grid grid-cols-4 gap-3 px-4 pb-3 pt-1"
+        >
+          {KPIS.map((def) => (
+            <Kpi
+              key={def.clave}
+              def={def}
+              valor={kpis[def.campo]}
+              activo={kpiActivo(def.clave)}
+              onClick={() => alternarKpi(def.clave)}
+            />
+          ))}
+        </div>
+      </header>
 
-            <div className="flex flex-wrap items-center gap-2 xl:shrink-0 xl:flex-nowrap">
-              <div ref={menuCrearRef} className="relative flex-1 sm:flex-initial">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuCrearAbierto((v) => !v);
-                    setMenuAdminAbierto(false);
-                  }}
-                  aria-expanded={menuCrearAbierto}
-                  aria-haspopup="menu"
-                  className="btn-primario w-full !min-h-[44px] !px-4 !text-sm shadow-sm sm:w-auto sm:!min-h-[50px]"
-                >
-                  <span>＋ Nuevo</span>
-                  <span aria-hidden="true">{menuCrearAbierto ? '▴' : '▾'}</span>
-                </button>
+      {/* ───── Cabecera móvil ───── */}
+      {!enPantallaCompletaMovil && (
+        <header className="relative z-[1100] shrink-0 border-b border-white/10 bg-slate-950 lg:hidden">
+          <div className="flex h-12 items-center gap-2 px-4">
+            <LogoPAS tamano={28} />
+            <NombrePAS subtitulo={false} />
+            {pastillaSync(true)}
 
-                {menuCrearAbierto && (
-                  <div
-                    role="menu"
-                    aria-label="Opciones para crear o registrar"
-                    className="absolute right-0 z-[1150] mt-1.5 w-60 rounded-xl bg-pizarra-700 p-1.5 text-humo shadow-2xl ring-1 ring-white/15"
-                  >
-                    <Link
-                      to="/reportar"
-                      role="menuitem"
-                      onClick={() => setMenuCrearAbierto(false)}
-                      className="flex min-h-[42px] items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold text-humo transition hover:bg-pizarra-600 focus:bg-pizarra-600 focus:outline-none"
-                    >
-                      <span aria-hidden="true">📝</span>
-                      <span>Nuevo reporte</span>
-                    </Link>
-                    <Link
-                      to="/puntos-seguros"
-                      role="menuitem"
-                      onClick={() => setMenuCrearAbierto(false)}
-                      className="flex min-h-[42px] items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold text-humo transition hover:bg-pizarra-600 focus:bg-pizarra-600 focus:outline-none"
-                    >
-                      <span aria-hidden="true">🛡</span>
-                      <span>Nuevo punto seguro</span>
-                    </Link>
-                    {esAdmin && (
-                      <Link
-                        to="/entidades"
-                        role="menuitem"
-                        onClick={() => setMenuCrearAbierto(false)}
-                        className="flex min-h-[42px] items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold text-humo transition hover:bg-pizarra-600 focus:bg-pizarra-600 focus:outline-none"
-                      >
-                        <span aria-hidden="true">🏢</span>
-                        <span>Nueva Entidad</span>
-                      </Link>
-                    )}
-                  </div>
-                )}
-              </div>
-
+            <div className="ml-auto flex items-center gap-1">
               <Link
                 to="/pre-alertas"
-                className="btn-claro flex-1 !min-h-[44px] !px-3 !text-sm shadow-sm sm:flex-initial sm:!min-h-[50px]"
+                aria-label={`Pre-alertas (${preAlertas.length})`}
+                className={`relative grid h-10 w-10 place-items-center rounded-lg text-slate-200 hover:bg-white/10 ${CLASE_FOCO}`}
               >
-                Pre-alertas ({preAlertas.length})
+                <Icono n="bell" size={20} />
+                {preAlertas.length > 0 && (
+                  <span className="absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-violet-500 px-1 text-[10px] font-bold tabular-nums text-white">
+                    {preAlertas.length}
+                  </span>
+                )}
               </Link>
 
-              <button
-                type="button"
-                onClick={() => setVistaMovil('reportes')}
-                className="btn-claro flex-1 !min-h-[44px] !px-3 !text-sm sm:flex-initial lg:hidden"
-              >
-                {esAdmin ? `Reportes (${reportes.length})` : `Mis reportes (${reportes.length})`}
-              </button>
+              <div data-menu="usuario" className="relative">
+                <button
+                  type="button"
+                  onClick={() => setMenuUsuarioAbierto((v) => !v)}
+                  aria-expanded={menuUsuarioAbierto}
+                  aria-haspopup="menu"
+                  aria-label="Menú de cuenta"
+                  className={`grid h-10 w-10 place-items-center rounded-lg text-slate-200 hover:bg-white/10 ${CLASE_FOCO}`}
+                >
+                  <Icono n="menu" size={20} />
+                </button>
+                {menuUsuarioAbierto && (
+                  <MenuUsuario
+                    movil
+                    usuario={usuario}
+                    esAdmin={esAdmin}
+                    modo={clima.modo}
+                    onCerrar={cerrarUsuario}
+                    onSalir={salir}
+                  />
+                )}
+              </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-1 border-t border-white/10 p-1.5 lg:hidden">
-            {[
-              ['mapa', '🗺 Mapa'],
-              ['reportes', `${esAdmin ? '📋 Reportes' : '📋 Mis reportes'} (${reportes.length})`],
-            ].map(([k, t]) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => {
-                  setVistaMovil(k);
-                  if (k !== 'mapa') setMapaPantallaCompleta(false);
-                }}
-                aria-pressed={vistaMovil === k}
-                className={`min-h-[40px] rounded-lg text-sm font-bold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-cian-claro ${
-                  vistaMovil === k
-                    ? 'bg-cian text-white shadow-xs'
-                    : 'bg-pizarra-700 text-slate-300 hover:bg-pizarra-600'
-                }`}
-              >
-                {t}
-              </button>
+          <div
+            role="group"
+            aria-label="Indicadores de reportes"
+            className="flex snap-x snap-mandatory gap-2 overflow-x-auto px-4 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {KPIS.map((def) => (
+              <Kpi
+                key={def.clave}
+                compacto
+                def={def}
+                valor={kpis[def.campo]}
+                activo={kpiActivo(def.clave)}
+                onClick={() => alternarKpi(def.clave)}
+              />
             ))}
+          </div>
+
+          <div className="px-4 pb-2">
+            <div
+              role="tablist"
+              aria-label="Cambiar vista en móvil"
+              className="grid grid-cols-2 gap-0.5 rounded-xl border border-white/10 bg-slate-900 p-0.5"
+            >
+              {[
+                ['mapa', 'map', 'Mapa'],
+                ['reportes', 'list', `${esAdmin ? 'Reportes' : 'Mis reportes'} (${reportes.length})`],
+              ].map(([k, icono, t]) => (
+                <button
+                  key={k}
+                  type="button"
+                  role="tab"
+                  aria-selected={vistaMovil === k}
+                  onClick={() => {
+                    setVistaMovil(k);
+                    if (k !== 'mapa') setMapaPantallaCompleta(false);
+                  }}
+                  className={`flex h-9 items-center justify-center gap-2 rounded-[10px] text-sm font-semibold ${CLASE_FOCO} ${
+                    vistaMovil === k
+                      ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Icono n={icono} size={16} />
+                  {t}
+                </button>
+              ))}
+            </div>
           </div>
         </header>
       )}
@@ -364,12 +566,8 @@ export default function Dashboard() {
       <main className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <section
           aria-label="Mapa de monitoreo"
-          className={`relative min-w-0 flex-1 lg:min-h-0 lg:basis-[70%] ${
-            vistaMovil === 'mapa'
-              ? enPantallaCompletaMovil
-                ? 'fixed inset-0 z-[1050] flex h-dvh w-screen flex-col bg-pizarra'
-                : 'flex h-[74dvh] flex-col'
-              : 'hidden'
+          className={`relative min-w-0 flex-1 flex-col lg:min-h-0 lg:basis-[70%] ${
+            vistaMovil === 'mapa' ? 'flex min-h-0' : 'hidden'
           } lg:block`}
         >
           <MapaMonitoreo
@@ -391,9 +589,11 @@ export default function Dashboard() {
               type="button"
               onClick={() => setMapaPantallaCompleta((v) => !v)}
               aria-pressed={mapaPantallaCompleta}
-              className="min-h-[38px] rounded-xl bg-pizarra/95 px-3 text-xs font-extrabold text-humo shadow-xl ring-1 ring-white/15 transition hover:bg-pizarra-700 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-cian-claro"
+              aria-label={mapaPantallaCompleta ? 'Salir de pantalla completa' : 'Mapa en pantalla completa'}
+              title={mapaPantallaCompleta ? 'Salir de pantalla completa' : 'Pantalla completa'}
+              className={`grid h-10 w-10 place-items-center rounded-xl bg-slate-950/95 text-humo shadow-xl ring-1 ring-white/15 hover:bg-slate-900 ${CLASE_FOCO}`}
             >
-              {mapaPantallaCompleta ? '↙ Salir pantalla completa' : '⛶ Pantalla completa'}
+              <Icono n={mapaPantallaCompleta ? 'collapse' : 'expand'} size={18} />
             </button>
           </div>
 
@@ -402,14 +602,20 @@ export default function Dashboard() {
               type="button"
               onClick={() => setCapasAbiertas((v) => !v)}
               aria-expanded={capasAbiertas}
-              className="flex min-h-[38px] items-center gap-2 rounded-xl bg-pizarra/95 px-3 text-xs font-extrabold uppercase tracking-wider text-cian-claro shadow-xl ring-1 ring-white/15 transition hover:bg-pizarra-700 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-cian-claro"
+              aria-label="Alternar capas del mapa"
+              className={`flex h-10 items-center gap-2 rounded-xl bg-slate-950/95 px-3 text-xs font-semibold text-cian-claro shadow-xl ring-1 ring-white/15 hover:bg-slate-900 lg:h-9 ${CLASE_FOCO}`}
             >
+              <Icono n="layers" size={15} />
               <span>Capas</span>
-              <span aria-hidden="true">{capasAbiertas ? '▴' : '▾'}</span>
+              <Icono n="chev" size={13} className={`transition ${capasAbiertas ? 'rotate-180' : ''}`} />
             </button>
 
             {capasAbiertas && (
-              <div className="mt-1.5 w-52 rounded-xl bg-pizarra/95 p-2.5 text-humo shadow-2xl ring-1 ring-white/10 sm:w-56 sm:p-3">
+              <div
+                role="group"
+                aria-label="Capas visibles en el mapa"
+                className="mt-1.5 w-60 rounded-xl bg-slate-950/95 p-2.5 text-humo shadow-2xl ring-1 ring-white/10"
+              >
                 {[
                   ['cantones', 'Límites cantonales'],
                   ['lluvia', 'Pronóstico WRF'],
@@ -419,13 +625,13 @@ export default function Dashboard() {
                 ].map(([k, t]) => (
                   <label
                     key={k}
-                    className="flex min-h-[36px] cursor-pointer items-center gap-2 rounded-lg px-1 text-xs font-semibold transition hover:bg-white/5 sm:min-h-[40px] sm:text-sm"
+                    className="flex min-h-[36px] cursor-pointer items-center gap-2.5 rounded-lg px-1 text-sm font-medium hover:bg-white/5"
                   >
                     <input
                       type="checkbox"
                       checked={capas[k]}
                       onChange={() => alternarCapa(k)}
-                      className="h-4 w-4 accent-sky-500 sm:h-5 sm:w-5"
+                      className="h-4 w-4 accent-sky-500 focus-visible:ring-2 focus-visible:ring-cian-claro"
                     />
                     {t}
                   </label>
@@ -433,26 +639,31 @@ export default function Dashboard() {
                 {clima.wrf && capas.lluvia && (
                   <div
                     className={`mt-1.5 rounded-lg px-2 py-1 text-xs font-bold ${
-                      maxMm >= umbral ? 'bg-critico text-white' : 'bg-pizarra-700 text-slate-200'
+                      maxMm >= umbral ? 'bg-red-500/20 text-red-200' : 'bg-slate-800 text-slate-200'
                     }`}
                   >
-                    Máx. del bloque: {maxMm.toFixed(1)} mm/3 h{maxMm >= umbral ? ' · ALERTA' : ''}
+                    Máx. del bloque: {maxMm.toFixed(1)} mm/3 h{maxMm >= umbral ? ' · Alerta' : ''}
                   </div>
                 )}
               </div>
             )}
           </div>
 
-          <div className="pointer-events-none absolute inset-x-2.5 bottom-4 z-[1000] mx-auto max-w-3xl sm:inset-x-3 sm:bottom-6">
+          <div className="pointer-events-none absolute inset-x-2.5 bottom-4 z-[1000] mx-auto flex max-w-3xl flex-col sm:inset-x-3 sm:bottom-6">
+            <div data-menu="crear" className="pointer-events-auto mb-2 flex justify-end lg:hidden">
+              <FabNuevo abierto={menuCrearAbierto} setAbierto={setMenuCrearAbierto} items={itemsNuevo} />
+            </div>
+
             <div className="pointer-events-auto mb-1.5 flex justify-center">
               <button
                 type="button"
                 onClick={() => setTimelineAbierto((v) => !v)}
                 aria-expanded={timelineAbierto}
-                className="flex min-h-[32px] items-center gap-1.5 rounded-full bg-pizarra/95 px-3 text-xs font-extrabold uppercase tracking-wider text-cian-claro shadow-lg ring-1 ring-white/15 transition hover:bg-pizarra-700 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-cian-claro"
+                aria-label="Alternar línea de tiempo del pronóstico"
+                className={`flex h-8 items-center gap-1.5 rounded-full bg-slate-950/95 px-3 text-xs font-semibold text-cian-claro shadow-lg ring-1 ring-white/15 hover:bg-slate-900 ${CLASE_FOCO}`}
               >
                 <span>Pronóstico</span>
-                <span aria-hidden="true">{timelineAbierto ? '▾' : '▴'}</span>
+                <Icono n="chev" size={14} className={`transition ${timelineAbierto ? '' : 'rotate-180'}`} />
               </button>
             </div>
             {timelineAbierto && (
@@ -469,8 +680,8 @@ export default function Dashboard() {
         </section>
 
         <aside
-          aria-label="Panel de triaje de reportes"
-          className={`min-h-0 w-full flex-1 border-t border-white/10 lg:block lg:w-auto lg:flex-none lg:basis-[30%] lg:min-w-[340px] lg:max-w-[460px] lg:border-l lg:border-t-0 ${
+          aria-label="Panel de triaje y reportes"
+          className={`relative min-h-0 w-full flex-1 border-t border-white/10 lg:block lg:w-auto lg:flex-none lg:basis-[30%] lg:min-w-[340px] lg:max-w-[460px] lg:border-l lg:border-t-0 ${
             vistaMovil === 'reportes' ? 'flex flex-col' : 'hidden'
           }`}
         >
@@ -479,7 +690,15 @@ export default function Dashboard() {
             reportes={reportes}
             seleccionId={seleccionId}
             onSeleccion={seleccionar}
+            filtroEstado={filtroEstado}
+            setFiltroEstado={setFiltroEstado}
+            filtroSemaforo={filtroSemaforo}
+            setFiltroSemaforo={setFiltroSemaforo}
           />
+
+          <div data-menu="crear" className="absolute bottom-4 right-4 z-10 lg:hidden">
+            <FabNuevo abierto={menuCrearAbierto} setAbierto={setMenuCrearAbierto} items={itemsNuevo} />
+          </div>
         </aside>
       </main>
 
@@ -488,7 +707,7 @@ export default function Dashboard() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="titulo-confirmar-sesion"
-          className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
         >
           <div className="w-full max-w-md rounded-2xl bg-humo p-5 text-pizarra shadow-2xl">
             <h2 id="titulo-confirmar-sesion" className="text-lg font-black">
@@ -502,14 +721,14 @@ export default function Dashboard() {
               <button
                 type="button"
                 onClick={salir}
-                className="min-h-[40px] rounded-xl bg-slate-200 px-4 text-sm font-bold text-slate-800 transition hover:bg-slate-300 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-cian"
+                className="min-h-[40px] rounded-xl bg-slate-200 px-4 text-sm font-bold text-slate-800 transition hover:bg-slate-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-pizarra active:scale-[0.98]"
               >
                 Cerrar sesión
               </button>
               <button
                 type="button"
                 onClick={confirmarContinuidad}
-                className="btn-primario !min-h-[40px] !px-4 !text-sm"
+                className="btn-primario !min-h-[40px] !px-4 !text-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-cian active:scale-[0.98]"
               >
                 Continuar sesión
               </button>
