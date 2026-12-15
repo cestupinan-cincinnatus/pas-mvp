@@ -15,12 +15,7 @@ import {
 import { LogoPAS, NombrePAS } from '../components/Marca.jsx';
 import MiniMapa from '../components/MiniMapa.jsx';
 
-const OPCIONES_HORARIO_FIJO = [
-  '24 horas',
-  '08:00 – 17:00',
-  '08:00 – 20:00',
-  'Personalizado',
-];
+const OPCIONES_HORARIO_FIJO = ['12 horas', '24 horas'];
 
 const FORM_INICIAL = {
   nombre: '',
@@ -32,7 +27,6 @@ const FORM_INICIAL = {
   capacidad: '',
   organizacion: '',
   contacto: '',
-  modoHorarioFijo: '24 horas',
   horario: '24 horas',
   inicia_en: '',
   finaliza_en: '',
@@ -108,28 +102,17 @@ export default function PuntosSeguros() {
           return {
             ...f,
             tipo: v,
-            horario: f.horario === '24 horas' ? '' : f.horario,
+            horario: '',
           };
         }
-        const modo = OPCIONES_HORARIO_FIJO.includes(f.horario) ? f.horario : '24 horas';
         return {
           ...f,
           tipo: v,
-          modoHorarioFijo: modo,
-          horario: modo === 'Personalizado' ? f.horario : modo,
+          horario: OPCIONES_HORARIO_FIJO.includes(f.horario) ? f.horario : '24 horas',
           inicia_en: '',
           finaliza_en: '',
         };
       }
-
-      if (k === 'modoHorarioFijo') {
-        return {
-          ...f,
-          modoHorarioFijo: v,
-          horario: v === 'Personalizado' ? '' : v,
-        };
-      }
-
       return { ...f, [k]: v };
     });
 
@@ -142,12 +125,6 @@ export default function PuntosSeguros() {
     setMensaje(null);
     setEditandoId(punto.id);
     const esTemp = esPuntoTemporal(punto.tipo);
-    const horarioActual = punto.horario || '';
-    const modoFijo = !esTemp && OPCIONES_HORARIO_FIJO.slice(0, -1).includes(horarioActual)
-      ? horarioActual
-      : !esTemp && horarioActual
-        ? 'Personalizado'
-        : '24 horas';
 
     setForm({
       nombre: punto.nombre || '',
@@ -159,8 +136,11 @@ export default function PuntosSeguros() {
       capacidad: punto.capacidad ?? '',
       organizacion: punto.organizacion || '',
       contacto: punto.contacto || '',
-      modoHorarioFijo: modoFijo,
-      horario: horarioActual,
+      horario: esTemp
+        ? punto.horario || ''
+        : OPCIONES_HORARIO_FIJO.includes(punto.horario)
+          ? punto.horario
+          : '24 horas',
       inicia_en: aInputDatetimeLocal(punto.inicia_en),
       finaliza_en: aInputDatetimeLocal(punto.finaliza_en),
     });
@@ -218,15 +198,13 @@ export default function PuntosSeguros() {
 
     setGuardando(true);
     try {
-      const horarioFinal = esTemporalForm
-        ? String(form.horario || '').trim()
-        : form.modoHorarioFijo === 'Personalizado'
-          ? String(form.horario || '').trim() || '24 horas'
-          : form.modoHorarioFijo || '24 horas';
-
       const payload = {
         ...form,
-        horario: horarioFinal,
+        horario: esTemporalForm
+          ? String(form.horario || '').trim()
+          : OPCIONES_HORARIO_FIJO.includes(form.horario)
+            ? form.horario
+            : '24 horas',
       };
 
       if (editandoId) {
@@ -328,7 +306,7 @@ export default function PuntosSeguros() {
             )}
           </div>
           <p className="mt-1 text-sm text-slate-600">
-            Define puntos fijos (refugios y acopio) o jornadas temporales (comida, medicinas y brigadas) con su vigencia.
+            Puntos fijos con horario de 12 o 24 horas; puntos temporales con fecha y hora de inicio y fin.
           </p>
 
           <form onSubmit={enviar} className="mt-4 space-y-3">
@@ -447,7 +425,7 @@ export default function PuntosSeguros() {
                 </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700">Inicia en (fecha y hora)</label>
+                    <label className="block text-[11px] font-bold text-slate-700">Desde (fecha y hora)</label>
                     <input
                       type="datetime-local"
                       value={form.inicia_en}
@@ -456,7 +434,7 @@ export default function PuntosSeguros() {
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700">Finaliza en (fecha y hora)</label>
+                    <label className="block text-[11px] font-bold text-slate-700">Hasta (fecha y hora)</label>
                     <input
                       type="datetime-local"
                       value={form.finaliza_en}
@@ -466,7 +444,7 @@ export default function PuntosSeguros() {
                   </div>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-700">Horario / nota adicional (opcional)</label>
+                  <label className="block text-[11px] font-bold text-slate-700">Observación (opcional)</label>
                   <input
                     value={form.horario}
                     onChange={(e) => cambiar('horario', e.target.value)}
@@ -492,8 +470,8 @@ export default function PuntosSeguros() {
                 <div>
                   <label className="block text-xs font-bold uppercase text-slate-600">Horario</label>
                   <select
-                    value={form.modoHorarioFijo}
-                    onChange={(e) => cambiar('modoHorarioFijo', e.target.value)}
+                    value={form.horario}
+                    onChange={(e) => cambiar('horario', e.target.value)}
                     className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                   >
                     {OPCIONES_HORARIO_FIJO.map((op) => (
@@ -501,18 +479,6 @@ export default function PuntosSeguros() {
                     ))}
                   </select>
                 </div>
-              </div>
-            )}
-
-            {!esTemporalForm && form.modoHorarioFijo === 'Personalizado' && (
-              <div>
-                <label className="block text-xs font-bold uppercase text-slate-600">Horario personalizado</label>
-                <input
-                  value={form.horario}
-                  onChange={(e) => cambiar('horario', e.target.value)}
-                  placeholder="Ej. Lunes a viernes 08:00 – 16:00"
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                />
               </div>
             )}
 
@@ -622,7 +588,7 @@ export default function PuntosSeguros() {
                           {p.capacidad != null && <span>Capacidad: <b>{p.capacidad}</b> pers.</span>}
                           {vigencia && <span>{temporal ? 'Vigencia' : 'Horario'}: <b>{vigencia}</b></span>}
                           {temporal && p.horario && (p.inicia_en || p.finaliza_en) && (
-                            <span>Nota: <b>{p.horario}</b></span>
+                            <span>Observación: <b>{p.horario}</b></span>
                           )}
                           {p.contacto && <span>Contacto: <b>{p.contacto}</b></span>}
                         </div>
