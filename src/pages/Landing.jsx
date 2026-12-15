@@ -172,10 +172,12 @@ function popupPunto(p) {
 }
 
 function MapaPuntosYRefugios({ puntos, seleccionadoId, onSeleccionar }) {
+  const contenedorRef = useRef(null);
   const el = useRef(null);
   const mapa = useRef(null);
   const capaPuntos = useRef(null);
   const marcadores = useRef(new Map());
+  const [pantallaCompleta, setPantallaCompleta] = useState(false);
 
   useEffect(() => {
     const m = L.map(el.current, { preferCanvas: true }).setView(MAPA_INICIAL.centro, MAPA_INICIAL.zoom);
@@ -194,6 +196,20 @@ function MapaPuntosYRefugios({ puntos, seleccionadoId, onSeleccionar }) {
       marcadores.current.clear();
     };
   }, []);
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      const activo = document.fullscreenElement === contenedorRef.current;
+      setPantallaCompleta(activo);
+      setTimeout(() => mapa.current?.invalidateSize(), 150);
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
+
+  useEffect(() => {
+    setTimeout(() => mapa.current?.invalidateSize(), 150);
+  }, [pantallaCompleta]);
 
   useEffect(() => {
     if (!capaPuntos.current || !mapa.current) return;
@@ -235,7 +251,56 @@ function MapaPuntosYRefugios({ puntos, seleccionadoId, onSeleccionar }) {
     marker.openPopup();
   }, [seleccionadoId]);
 
-  return <div ref={el} className="h-full w-full" aria-label="Mapa de refugios, puntos de entrega y jornadas temporales" />;
+  const alternarPantallaCompleta = async () => {
+    const nodo = contenedorRef.current;
+    if (!nodo) return;
+
+    if (document.fullscreenElement) {
+      try {
+        await document.exitFullscreen();
+      } catch {
+        setPantallaCompleta(false);
+      }
+      return;
+    }
+
+    if (pantallaCompleta) {
+      setPantallaCompleta(false);
+      return;
+    }
+
+    if (typeof nodo.requestFullscreen === 'function') {
+      try {
+        await nodo.requestFullscreen();
+        return;
+      } catch {
+        // Fallback CSS para teléfonos o navegadores embebidos que no permiten Fullscreen API
+      }
+    }
+    setPantallaCompleta(true);
+  };
+
+  return (
+    <div
+      ref={contenedorRef}
+      className={
+        pantallaCompleta
+          ? 'fixed inset-0 z-[1200] h-dvh w-screen bg-slate-950'
+          : 'relative h-[52vh] min-h-[340px] overflow-hidden rounded-2xl border border-white/15 shadow-2xl'
+      }
+    >
+      <div ref={el} className="h-full w-full" aria-label="Mapa de refugios, puntos de entrega y jornadas temporales" />
+
+      <button
+        type="button"
+        onClick={alternarPantallaCompleta}
+        aria-label={pantallaCompleta ? 'Salir de pantalla completa' : 'Ver mapa en pantalla completa'}
+        className="absolute right-3 top-3 z-[500] inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-white/20 bg-slate-950/90 px-3.5 py-2 text-xs font-extrabold text-white shadow-lg backdrop-blur hover:bg-slate-900 active:scale-[0.98]"
+      >
+        <span>{pantallaCompleta ? '✕ Cerrar' : '⛶ Pantalla completa'}</span>
+      </button>
+    </div>
+  );
 }
 
 function TarjetaContacto({ item }) {
@@ -623,13 +688,11 @@ export default function Landing() {
               />
             </div>
 
-            <div className="h-[52vh] min-h-[340px] overflow-hidden rounded-2xl border border-white/15 shadow-2xl">
-              <MapaPuntosYRefugios
-                puntos={puntosBD}
-                seleccionadoId={puntoSeleccionadoId}
-                onSeleccionar={setPuntoSeleccionadoId}
-              />
-            </div>
+            <MapaPuntosYRefugios
+              puntos={puntosBD}
+              seleccionadoId={puntoSeleccionadoId}
+              onSeleccionar={setPuntoSeleccionadoId}
+            />
 
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-300 sm:text-sm">
               <span className="flex items-center gap-2 font-bold">
