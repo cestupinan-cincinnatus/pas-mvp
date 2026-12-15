@@ -7,6 +7,7 @@ import Dashboard from './pages/Dashboard.jsx';
 import Reportar from './pages/Reportar.jsx';
 import PuntosSeguros from './pages/PuntosSeguros.jsx';
 import PreAlertas from './pages/PreAlertas.jsx';
+import PreAmenazas from './pages/PreAmenazas.jsx';
 import Restablecer from './pages/Restablecer.jsx';
 import Admin from './pages/Admin.jsx';
 import SolicitudesEdicion from './pages/SolicitudesEdicion.jsx';
@@ -49,12 +50,12 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Landing />} />
           <Route path="/login" element={<Login />} />
-          <Route path="/login" element={<Login />} />
           <Route path="/restablecer" element={<Restablecer />} />
           <Route path="/dashboard" element={<Protegida><Dashboard /></Protegida>} />
           <Route path="/reportar" element={<Protegida><Reportar /></Protegida>} />
           <Route path="/puntos-seguros" element={<Protegida><PuntosSeguros /></Protegida>} />
           <Route path="/pre-alertas" element={<Protegida><PreAlertas /></Protegida>} />
+          <Route path="/pre-amenazas" element={<Protegida><PreAmenazas /></Protegida>} />
           <Route path="/pre-alertas/:id/emitir" element={<Protegida><EmitirReportePreAlerta /></Protegida>} />
           <Route path="/admin" element={<SoloAdmin><Admin /></SoloAdmin>} />
           <Route path="/admin/solicitudes" element={<SoloAdmin><SolicitudesEdicion /></SoloAdmin>} />
