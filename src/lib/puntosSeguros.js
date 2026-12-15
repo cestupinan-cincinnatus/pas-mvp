@@ -111,9 +111,16 @@ function validarYNormalizar(datos, usuario) {
 
 /**
  * Consulta paginada a Supabase con límite máximo de 6 registros (LIMITE_CONSULTA_BD).
- * Si se pasa `tipos`, filtra por categoría para no mezclar fijos y temporales en el mismo cupo.
+ * Soporta filtrado por `tipos` (array), `tipo` (exacto), `canton` y `busqueda` (refugio, parroquia/sector u organización).
  */
-export async function consultarPuntosSegurosPagina({ pagina = 1, tamano = LIMITE_CONSULTA_BD, tipos = null } = {}) {
+export async function consultarPuntosSegurosPagina({
+  pagina = 1,
+  tamano = LIMITE_CONSULTA_BD,
+  tipos = null,
+  tipo = null,
+  canton = null,
+  busqueda = '',
+} = {}) {
   const safeTamano = Math.min(Math.max(1, Number(tamano) || LIMITE_CONSULTA_BD), LIMITE_CONSULTA_BD);
   const safePagina = Math.max(1, Number(pagina) || 1);
   const desde = (safePagina - 1) * safeTamano;
@@ -127,8 +134,22 @@ export async function consultarPuntosSegurosPagina({ pagina = 1, tamano = LIMITE
     )
     .eq('activo', true);
 
-  if (Array.isArray(tipos) && tipos.length > 0) {
+  if (tipo && tipo !== 'todos') {
+    query = query.eq('tipo', tipo);
+  } else if (Array.isArray(tipos) && tipos.length > 0) {
     query = query.in('tipo', tipos);
+  }
+
+  if (canton && canton !== 'todos') {
+    query = query.eq('canton', canton);
+  }
+
+  const q = String(busqueda || '').trim();
+  if (q) {
+    const limpio = q.replace(/[%_,]/g, ' ').trim();
+    if (limpio) {
+      query = query.or(`nombre.ilike.%${limpio}%,sector.ilike.%${limpio}%,organizacion.ilike.%${limpio}%`);
+    }
   }
 
   const { data, error, count } = await query
