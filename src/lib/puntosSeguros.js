@@ -109,10 +109,6 @@ function validarYNormalizar(datos, usuario) {
   };
 }
 
-/**
- * Consulta paginada a Supabase con límite máximo de 6 registros (LIMITE_CONSULTA_BD).
- * Soporta filtrado por `tipos` (array), `tipo` (exacto), `canton` y `busqueda` (refugio, parroquia/sector u organización).
- */
 export async function consultarPuntosSegurosPagina({
   pagina = 1,
   tamano = LIMITE_CONSULTA_BD,
