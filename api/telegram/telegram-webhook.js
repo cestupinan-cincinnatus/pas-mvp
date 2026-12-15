@@ -1,6 +1,7 @@
-// Webhook del bot de Telegram de PAS (pre-alertas ciudadanas).
+// Webhook del bot de Telegram de PAS (pre-alertas ciudadanas y pre-amenazas en vía/entorno).
 // Variables de entorno (Vercel): SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, TELEGRAM_BOT_TOKEN,
-// TELEGRAM_WEBHOOK_SECRET (obligatoria), TELEGRAM_STAFF_CHAT_ID, PAS_INFO_URL, PAS_EMERGENCY_URL.
+// TELEGRAM_WEBHOOK_SECRET (obligatoria), TELEGRAM_STAFF_CHAT_ID, TELEGRAM_PUBLIC_CHANNEL_ID,
+// PAS_INFO_URL, PAS_EMERGENCY_URL.
 // La app web usa HashRouter: las URLs deben llevar "#/", p. ej. https://TU-DOMINIO/#/comunidad.
 import { createClient } from '@supabase/supabase-js';
 import { timingSafeEqual } from 'node:crypto';
@@ -10,11 +11,12 @@ const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const TELEGRAM_WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET;
 const TELEGRAM_STAFF_CHAT_ID = process.env.TELEGRAM_STAFF_CHAT_ID;
+const TELEGRAM_PUBLIC_CHANNEL_ID = process.env.TELEGRAM_PUBLIC_CHANNEL_ID || '';
 const INFO_URL = process.env.PAS_INFO_URL || '';
 const EMERGENCY_URL = process.env.PAS_EMERGENCY_URL || INFO_URL;
 const COOLDOWN_SECONDS = 45;
 const MAX_PERSONAS_RAZONABLE = 200;
-const MAX_VIDEO_BYTES = 20 * 1024 * 1024; // límite de descarga de la Bot API (getFile)
+const MAX_VIDEO_BYTES = 20 * 1024 * 1024;
 const MAX_VIDEO_SEG = 120;
 
 const supabase =
@@ -37,8 +39,8 @@ const limpiar = (s, max) =>
     .trim()
     .slice(0, max) || null;
 
-// El trigger AFTER INSERT pone el código después del RETURNING, así que al insertar llega null.
 const codigoPre = (a) => a.codigo || `PRE-${String(a.id).padStart(4, '0')}`;
+const codigoAmenaza = (a) => a.codigo || `AMN-${String(a.id).padStart(4, '0')}`;
 
 const urlOk = (u) => typeof u === 'string' && /^https:\/\/\S+$/.test(u);
 
@@ -68,18 +70,21 @@ const GRUPO_TXT = { mayores: 'Adultos mayores', ninos: 'Niños', discapacidad: '
 const gruposValidos = (arr) => (Array.isArray(arr) ? [...new Set(arr)].filter((g) => Object.hasOwn(GRUPO_TXT, g)) : []);
 const gruposTxt = (arr) => gruposValidos(arr).map((g) => GRUPO_TXT[g]).join(', ');
 
+const RIESGO_AMENAZA_TXT = {
+  riesgo_brigadas: 'Sí, riesgo para brigadas y ciudadanos',
+  riesgo_vial: 'Riesgo vial o peatonal en la zona',
+};
+
 // Validadores estrictos
 function validarNombresCompletos(texto) {
   const limpio = limpiar(texto, 120);
   if (!limpio) return null;
   if (!/^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ'\-\s]+$/.test(limpio)) return null;
   const partes = limpio.split(/\s+/).filter((p) => p.length >= 2);
-  // Requiere al menos 4 palabras (2 nombres y 2 apellidos)
   if (partes.length < 4) return null;
   return partes.join(' ');
 }
 
-// Cédula ecuatoriana (persona natural): provincia 01-24 o 30, tercer dígito < 6, dígito verificador módulo 10.
 function validarCedula(texto) {
   const limpio = String(texto ?? '').trim();
   if (!/^\d{10}$/.test(limpio)) return null;
@@ -98,7 +103,6 @@ function validarCedula(texto) {
 
 function validarTelefono(texto) {
   const limpio = String(texto ?? '').trim();
-  // Solo dígitos (o + inicial opcional), 7 a 15 dígitos, sin letras ni símbolos raros
   if (!/^\+?\d{7,15}$/.test(limpio)) return null;
   const digitos = limpio.replace(/\D/g, '');
   if (digitos.length < 7 || digitos.length > 15) return null;
@@ -107,7 +111,6 @@ function validarTelefono(texto) {
 
 function validarCantidadPersonas(texto) {
   const limpio = String(texto ?? '').trim();
-  // Rechaza letras, espacios, signos o decimales: solo dígitos enteros
   if (!/^\d+$/.test(limpio)) return { ok: false, motivo: 'solo_numeros' };
   const n = Number.parseInt(limpio, 10);
   if (!Number.isSafeInteger(n) || n < 1) {
@@ -167,9 +170,23 @@ const NOTA_INICIAL_REPORTE = [
   '🔎 <b>Paso 1:</b> ¿Qué tipo de afectación estás viendo?',
 ].join('\n');
 
+const NOTA_INICIAL_AMENAZA = [
+  '⚠️ <b>Reporte de Pre-amenaza (Peligro externo / en vía)</b>',
+  '• Sirve para alertar peligros en calle o entorno que amenazan a vecinos y brigadas en campo.',
+  '• Proporcionar <b>información falsa</b> puede acarrear <b>sanciones</b>.',
+  '• Hazlo desde un <b>lugar seguro</b> (aléjate de cables, postes o transformadores).',
+  '• Los datos de contacto se usan para verificación interna; el aviso comunitario solo publica la ubicación y el riesgo.',
+  '',
+  '🔎 <b>Paso 1:</b> Escribe con tus palabras <b>qué peligro o afectación externa estás viendo</b> (mín. 3 caracteres).',
+  '<i>Ejemplos: poste de luz caído, cable eléctrico suelto, explosión o chispas en transformador, hueco o socavón profundo en la vía, árbol caído bloqueando el paso.</i>',
+].join('\n');
+
 // ---------- Teclados ----------
 const menuInicio = () => {
-  const filas = [[{ text: '🚨 Reportar inundación / afectación', callback_data: 'start_report' }]];
+  const filas = [
+    [{ text: '🚨 Reportar inundación / afectación', callback_data: 'start_report' }],
+    [{ text: '⚠️ Reportar pre-amenaza (poste, cable, hueco)', callback_data: 'start_amenaza' }],
+  ];
   if (urlOk(INFO_URL)) filas.push([{ text: '🌐 Página informativa', url: INFO_URL }]);
   if (urlOk(EMERGENCY_URL)) filas.push([{ text: '🆘 Directorio de emergencia', url: EMERGENCY_URL }]);
   return { inline_keyboard: filas };
@@ -242,6 +259,13 @@ const tecladoVulnerables = () => ({
   ],
 });
 
+const tecladoRiesgoAmenaza = () => ({
+  inline_keyboard: [
+    [{ text: '🦺 Sí, riesgo para brigadas y ciudadanos', callback_data: 'amn_riesgo_brigadas' }],
+    [{ text: '🚧 Riesgo vial o peatonal en la zona', callback_data: 'amn_riesgo_vial' }],
+  ],
+});
+
 const tecladoValidarCampo = (textoNo = '❌ No, corregir') => ({
   inline_keyboard: [
     [
@@ -262,9 +286,9 @@ const tecladoAvisoSinFoto = () => ({
   ],
 });
 
-const tecladoConfirmar = () => ({
+const tecladoConfirmar = (esAmenaza = false) => ({
   inline_keyboard: [
-    [{ text: '✅ Confirmar y registrar alerta', callback_data: 'confirm_alert' }],
+    [{ text: esAmenaza ? '✅ Confirmar y publicar pre-amenaza' : '✅ Confirmar y registrar alerta', callback_data: 'confirm_alert' }],
     [
       { text: '📍 Cambiar ubicación', callback_data: 'edit_loc' },
       { text: '📝 Editar relato', callback_data: 'edit_relato' },
@@ -302,15 +326,31 @@ async function saveDraft(chatId, paso, patch = {}, reset = false) {
 }
 
 async function enCooldown(chatId) {
-  const { data, error } = await supabase
-    .from('pre_alertas')
-    .select('creado')
-    .eq('telegram_chat_id', chatId)
-    .order('creado', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (error || !data?.creado) return 0;
-  const elapsedSec = (Date.now() - new Date(data.creado).getTime()) / 1000;
+  const [preRes, amnRes] = await Promise.all([
+    supabase
+      .from('pre_alertas')
+      .select('creado')
+      .eq('telegram_chat_id', chatId)
+      .order('creado', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    supabase
+      .from('pre_amenazas')
+      .select('creado')
+      .eq('telegram_chat_id', chatId)
+      .order('creado', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ]);
+
+  const times = [preRes?.data?.creado, amnRes?.data?.creado]
+    .filter(Boolean)
+    .map((t) => new Date(t).getTime())
+    .filter((ms) => Number.isFinite(ms));
+
+  if (times.length === 0) return 0;
+  const ultimoMs = Math.max(...times);
+  const elapsedSec = (Date.now() - ultimoMs) / 1000;
   return elapsedSec < COOLDOWN_SECONDS ? Math.ceil(COOLDOWN_SECONDS - elapsedSec) : 0;
 }
 
@@ -324,6 +364,22 @@ function mensajeValidacionCampo(d) {
       return [
         '🔎 <b>Confirmación de tipo de afectación</b>',
         `Seleccionaste: <b>${esc(NIVEL_TXT[pend.nivel_agua_estimado] || 'No indicado')}</b>`,
+        '',
+        '¿Es correcta esta información?',
+      ].join('\n');
+
+    case 'afectacion_amenaza':
+      return [
+        '🔎 <b>Confirmación de afectación / peligro externo</b>',
+        `Afectación: <b>${esc(pend.afectacion)}</b>`,
+        '',
+        '¿Es correcta esta información?',
+      ].join('\n');
+
+    case 'riesgo_amenaza':
+      return [
+        '🔎 <b>Confirmación de nivel de riesgo</b>',
+        `Evaluación: <b>${esc(RIESGO_AMENAZA_TXT[pend.riesgo_clave] || 'Riesgo externo')}</b>`,
         '',
         '¿Es correcta esta información?',
       ].join('\n');
@@ -447,6 +503,24 @@ function resumenBorrador(d) {
     typeof d.lat === 'number' && typeof d.lon === 'number'
       ? `${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}`
       : 'Pendiente';
+
+  if (d.flujo === 'amenaza') {
+    const riesgoLabel = d.riesgo_brigadas ? RIESGO_AMENAZA_TXT.riesgo_brigadas : RIESGO_AMENAZA_TXT.riesgo_vial;
+    return [
+      '📋 <b>Revisa tu pre-amenaza antes de enviar</b>',
+      '',
+      `• <b>Afectación / peligro:</b> ${esc(d.afectacion || 'No indicado')}`,
+      `• <b>Nombres y apellidos:</b> ${esc(d.nombres || 'No indicado')}`,
+      `• <b>Cédula:</b> ${esc(d.cedula || 'No indicado')}`,
+      `• <b>Teléfono:</b> ${esc(d.telefono || 'No indicado')}`,
+      `• <b>GPS:</b> ${gps}`,
+      `• <b>Sector:</b> ${esc(d.sector || 'No indicado')}${d.referencia ? ` (${esc(d.referencia)})` : ''}`,
+      `• <b>Riesgo:</b> ${esc(riesgoLabel)}`,
+      `• <b>Relato:</b> ${d.relato ? esc(d.relato) : 'No indicado'}`,
+      `• <b>Evidencia:</b> ${d.video_file_id ? 'Video adjunto 🎥' : d.photo_file_id ? 'Foto adjunta 📷' : 'Sin evidencia (menor prioridad / mayor validación)'}`,
+    ].join('\n');
+  }
+
   return [
     '📋 <b>Revisa tu pre-alerta antes de enviar</b>',
     '',
@@ -477,6 +551,26 @@ async function reenviarPaso(chatId, draft, avisoPrevio = null) {
         reply_markup: tecladoTipoAgua(),
       });
     case 'validando_tipo':
+      return sendMsg(chatId, `${prefijo}${mensajeValidacionCampo(d)}`, {
+        reply_markup: tecladoValidarCampo(),
+      });
+    case 'esperando_afectacion_amenaza':
+      return sendMsg(
+        chatId,
+        `${prefijo}⚠️ Escribe con tus palabras <b>qué peligro o afectación externa estás viendo</b> (mín. 3 caracteres).\n<i>Ejemplos: poste de luz caído, cable eléctrico suelto, explosión o chispas en transformador, hueco o socavón en la vía, árbol caído.</i>`,
+        { reply_markup: { remove_keyboard: true } }
+      );
+    case 'validando_afectacion_amenaza':
+      return sendMsg(chatId, `${prefijo}${mensajeValidacionCampo(d)}`, {
+        reply_markup: tecladoValidarCampo(),
+      });
+    case 'esperando_riesgo_amenaza':
+      return sendMsg(
+        chatId,
+        `${prefijo}🦺 Indica con los botones si representa <b>riesgo para brigadas y ciudadanos</b> o <b>riesgo vial/peatonal</b>:`,
+        { reply_markup: tecladoRiesgoAmenaza() }
+      );
+    case 'validando_riesgo_amenaza':
       return sendMsg(chatId, `${prefijo}${mensajeValidacionCampo(d)}`, {
         reply_markup: tecladoValidarCampo(),
       });
@@ -606,10 +700,10 @@ async function reenviarPaso(chatId, draft, avisoPrevio = null) {
       );
     case 'confirmando':
       return sendMsg(chatId, `${prefijo}${resumenBorrador(d)}`, {
-        reply_markup: tecladoConfirmar(),
+        reply_markup: tecladoConfirmar(d.flujo === 'amenaza'),
       });
     default:
-      return sendMsg(chatId, `${prefijo}🛡 <b>Sistema PAS · Pre-alertas Ciudadanas</b>\nElige una opción:`, {
+      return sendMsg(chatId, `${prefijo}🛡 <b>Sistema PAS · Pre-alertas y Pre-amenazas</b>\nElige una opción:`, {
         reply_markup: menuInicio(),
       });
   }
@@ -647,7 +741,80 @@ async function notificarSalaSituacional(alerta, d, chatId) {
   return msgRes?.result?.message_id || null;
 }
 
-// ---------- Confirmar alerta final ----------
+// ---------- Notificación interna + publicación comunitaria de Pre-amenaza ----------
+async function notificarPreAmenaza(amenaza, d, chatId) {
+  const cod = codigoAmenaza(amenaza);
+  const codEsc = esc(cod);
+  const riesgoLabel = d.riesgo_brigadas ? RIESGO_AMENAZA_TXT.riesgo_brigadas : RIESGO_AMENAZA_TXT.riesgo_vial;
+  const mapaUrl = `https://maps.google.com/?q=${d.lat},${d.lon}`;
+
+  let staffMsgId = null;
+  if (TELEGRAM_STAFF_CHAT_ID) {
+    const staffLines = [
+      `⚠️ <b>Pre-amenaza reportada (Sala situacional) · ${codEsc}</b>`,
+      `• <b>Prioridad:</b> <b>${esc(String(amenaza.prioridad_sugerida || 'amarillo').toUpperCase())}</b>`,
+      `• <b>Afectación / peligro:</b> <b>${esc(d.afectacion || 'No indicado')}</b>`,
+      `• <b>Riesgo:</b> ${esc(riesgoLabel)}`,
+      `• <b>Reportante:</b> ${esc(d.nombres || 'No indicado')}`,
+      `• <b>Cédula:</b> ${esc(d.cedula || 'No indicado')} · <b>Teléfono:</b> ${esc(d.telefono || 'No indicado')}`,
+      `• <b>Usuario Telegram:</b> ${esc(d.telegram_usuario || 'Sin @usuario')} · <b>ID:</b> <code>${chatId}</code>`,
+      `• <b>Sector:</b> ${esc(d.canton || 'Guayaquil')} / ${esc(d.sector || 'Sin sector')}${d.referencia ? ` (${esc(d.referencia)})` : ''}`,
+      `• <b>Relato:</b> ${d.relato ? esc(d.relato) : 'Sin relato'}`,
+      `• <b>Evidencia:</b> ${d.video_file_id ? 'Video' : d.photo_file_id ? 'Foto' : 'No (menor prioridad / mayor validación)'}`,
+      `• <b>Mapa:</b> ${mapaUrl}`,
+    ];
+    const staffRes = await sendMsg(TELEGRAM_STAFF_CHAT_ID, staffLines.join('\n'), { protect_content: true });
+    staffMsgId = staffRes?.result?.message_id || null;
+    if (d.video_file_id) {
+      await tg('sendVideo', { chat_id: TELEGRAM_STAFF_CHAT_ID, video: d.video_file_id, caption: `🎥 ${cod}`, protect_content: true });
+    } else if (d.photo_file_id) {
+      await tg('sendPhoto', { chat_id: TELEGRAM_STAFF_CHAT_ID, photo: d.photo_file_id, caption: `📷 ${cod}`, protect_content: true });
+    }
+  } else {
+    console.error('Falta TELEGRAM_STAFF_CHAT_ID: no se avisó al staff de pre-amenaza');
+  }
+
+  // Canal/grupo ciudadano abierto: SIN datos personales (sin cédula, teléfono, nombres ni @usuario)
+  let publicMsgId = null;
+  if (TELEGRAM_PUBLIC_CHANNEL_ID) {
+    const publicLines = [
+      `⚠️ <b>Aviso comunitario de riesgo · ${codEsc}</b>`,
+      `• <b>Situación reportada:</b> <b>${esc(d.afectacion || 'Peligro en vía / entorno')}</b>`,
+      `• <b>Sector:</b> ${esc(d.canton || 'Guayaquil')} · ${esc(d.sector || 'Sector reportado')}${d.referencia ? ` (${esc(d.referencia)})` : ''}`,
+      `• <b>Precaución:</b> ${esc(riesgoLabel)}`,
+      d.relato ? `• <b>Detalle:</b> ${esc(d.relato)}` : null,
+      `• <b>Ubicación:</b> <a href="${esc(mapaUrl)}">Ver en Google Maps</a>`,
+      '',
+      '<i>Reporte ciudadano preliminar sujeto a verificación en campo. Mantén distancia de zonas de riesgo y llama al 911 ante emergencia inmediata.</i>',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const pubRes = await sendMsg(TELEGRAM_PUBLIC_CHANNEL_ID, publicLines, {
+      disable_web_page_preview: false,
+    });
+    publicMsgId = pubRes?.result?.message_id || null;
+    if (pubRes?.ok) {
+      if (d.video_file_id) {
+        await tg('sendVideo', {
+          chat_id: TELEGRAM_PUBLIC_CHANNEL_ID,
+          video: d.video_file_id,
+          caption: `🎥 Evidencia · ${cod}`,
+        });
+      } else if (d.photo_file_id) {
+        await tg('sendPhoto', {
+          chat_id: TELEGRAM_PUBLIC_CHANNEL_ID,
+          photo: d.photo_file_id,
+          caption: `📷 Evidencia · ${cod}`,
+        });
+      }
+    }
+  }
+
+  return { staffMsgId, publicMsgId };
+}
+
+// ---------- Confirmar alerta o pre-amenaza final ----------
 async function confirmarAlerta(cq, chatId, telegram_usuario) {
   const { data: reclamado, error: eClaim } = await supabase
     .from('telegram_borradores')
@@ -669,6 +836,77 @@ async function confirmarAlerta(cq, chatId, telegram_usuario) {
     return;
   }
 
+  if (d.flujo === 'amenaza') {
+    const sinEvidencia = !d.photo_file_id && !d.video_file_id;
+    const riesgoBrigadas = d.riesgo_brigadas === true;
+    const prioridad = riesgoBrigadas ? 'rojo' : sinEvidencia ? 'verde' : 'amarillo';
+    const nivelRiesgo = riesgoBrigadas ? 'critico' : sinEvidencia ? 'bajo' : 'alto';
+
+    const filaAmenaza = {
+      origen: 'telegram',
+      telegram_chat_id: chatId,
+      telegram_message_id: cq.message?.message_id || null,
+      telegram_usuario: d.telegram_usuario || telegram_usuario,
+      canton: d.canton || 'Guayaquil',
+      sector: d.sector || 'Sector reportado por Telegram',
+      referencia: d.referencia || null,
+      lat: d.lat,
+      lon: d.lon,
+      afectacion: d.afectacion || 'Peligro externo en vía / entorno',
+      nivel_riesgo: nivelRiesgo,
+      riesgo_brigadas: riesgoBrigadas,
+      nombres: d.nombres || null,
+      cedula: d.cedula || null,
+      contacto: d.nombres || null,
+      telefono: d.telefono || null,
+      relato: d.relato || null,
+      photo_file_id: d.video_file_id ? null : d.photo_file_id || null,
+      video_file_id: d.video_file_id || null,
+      prioridad_sugerida: prioridad,
+      estado: 'pendiente_revision',
+    };
+
+    const { data: insertada, error } = await supabase
+      .from('pre_amenazas')
+      .insert(filaAmenaza)
+      .select('id, codigo, estado, canton, sector, lat, lon, creado, prioridad_sugerida')
+      .single();
+
+    if (error) {
+      console.error('Insert pre_amenazas error:', error.code || error.message);
+      await saveDraft(chatId, 'confirmando', d, true);
+      await sendMsg(chatId, '❌ No se pudo guardar la pre-amenaza. Toca de nuevo <b>Confirmar</b>.', {
+        reply_markup: tecladoConfirmar(true),
+      });
+      return;
+    }
+
+    const { staffMsgId, publicMsgId } = await notificarPreAmenaza(insertada, { ...d, ...filaAmenaza }, chatId);
+    const updates = {};
+    if (staffMsgId) updates.staff_message_id = staffMsgId;
+    if (publicMsgId) updates.canal_publico_message_id = publicMsgId;
+    if (Object.keys(updates).length > 0) {
+      await supabase.from('pre_amenazas').update(updates).eq('id', insertada.id);
+    }
+
+    await sendMsg(
+      chatId,
+      [
+        `✅ <b>Pre-amenaza registrada (${esc(codigoAmenaza(insertada))})</b>`,
+        `⚠️ ${esc(filaAmenaza.afectacion)}`,
+        `📍 ${d.lat.toFixed(5)}, ${d.lon.toFixed(5)} · Sector: ${esc(filaAmenaza.sector)}`,
+        publicMsgId
+          ? 'Se notificó al equipo de monitoreo y se publicó el aviso preventivo en el canal comunitario.'
+          : 'Queda registrada y pendiente de verificación por el equipo de monitoreo.',
+        '',
+        '🚨 <i>Si hay peligro eléctrico o riesgo vital inmediato, llama al 911.</i>',
+      ].join('\n'),
+      { reply_markup: menuInicio() }
+    );
+    return;
+  }
+
+  // Flujo estándar de pre-alertas (afectación / inundación)
   const atrapados = d.personas_atrapadas === true;
   const sinEvidenciaFoto = !d.photo_file_id && !d.video_file_id;
   const prioridad = atrapados
@@ -717,7 +955,7 @@ async function confirmarAlerta(cq, chatId, telegram_usuario) {
     console.error('Insert pre_alertas error:', error.code || error.message);
     await saveDraft(chatId, 'confirmando', d, true);
     await sendMsg(chatId, '❌ No se pudo guardar la alerta. Toca de nuevo <b>Confirmar</b>.', {
-      reply_markup: tecladoConfirmar(),
+      reply_markup: tecladoConfirmar(false),
     });
     return;
   }
@@ -752,6 +990,18 @@ async function aplicarCampoSi(chatId, draft) {
       if (draft.paso !== 'validando_tipo') break;
       await saveDraft(chatId, 'esperando_nombres', {
         nivel_agua_estimado: pend.nivel_agua_estimado,
+        pendiente_campo: null,
+      });
+      await sendMsg(chatId, '🪪 Ingresa tus <b>2 nombres y 2 apellidos</b> completos:', {
+        reply_markup: { remove_keyboard: true },
+      });
+      return;
+    }
+
+    case 'afectacion_amenaza': {
+      if (draft.paso !== 'validando_afectacion_amenaza') break;
+      await saveDraft(chatId, 'esperando_nombres', {
+        afectacion: pend.afectacion,
         pendiente_campo: null,
       });
       await sendMsg(chatId, '🪪 Ingresa tus <b>2 nombres y 2 apellidos</b> completos:', {
@@ -810,7 +1060,9 @@ async function aplicarCampoSi(chatId, draft) {
         pendiente_campo: null,
       });
       if (siguiente === 'confirmando') {
-        await sendMsg(chatId, resumenBorrador(updated.datos), { reply_markup: tecladoConfirmar() });
+        await sendMsg(chatId, resumenBorrador(updated.datos), {
+          reply_markup: tecladoConfirmar(updated.datos.flujo === 'amenaza'),
+        });
       } else {
         await sendMsg(chatId, '🏘 Escribe el <b>sector</b> y referencia (ej. Pascuales, Mucho Lote 2):', {
           reply_markup: { remove_keyboard: true },
@@ -821,6 +1073,19 @@ async function aplicarCampoSi(chatId, draft) {
 
     case 'sector': {
       if (draft.paso !== 'validando_sector') break;
+      if (draft.datos?.flujo === 'amenaza') {
+        await saveDraft(chatId, 'esperando_riesgo_amenaza', {
+          sector: pend.sector,
+          referencia: pend.referencia || null,
+          pendiente_campo: null,
+        });
+        await sendMsg(
+          chatId,
+          '🦺 Indica con los botones si representa <b>riesgo para brigadas y ciudadanos</b> o <b>riesgo vial/peatonal</b>:',
+          { reply_markup: tecladoRiesgoAmenaza() }
+        );
+        return;
+      }
       await saveDraft(chatId, 'esperando_inmueble', {
         sector: pend.sector,
         referencia: pend.referencia || null,
@@ -828,6 +1093,18 @@ async function aplicarCampoSi(chatId, draft) {
       });
       await sendMsg(chatId, '🏠 Selecciona el <b>tipo de lugar</b> donde ocurre la afectación:', {
         reply_markup: tecladoInmueble(),
+      });
+      return;
+    }
+
+    case 'riesgo_amenaza': {
+      if (draft.paso !== 'validando_riesgo_amenaza') break;
+      await saveDraft(chatId, 'esperando_relato', {
+        riesgo_brigadas: pend.riesgo_brigadas === true,
+        pendiente_campo: null,
+      });
+      await sendMsg(chatId, '📝 Escribe un <b>relato breve</b> en texto de lo que está ocurriendo:', {
+        reply_markup: { remove_keyboard: true },
       });
       return;
     }
@@ -916,7 +1193,9 @@ async function aplicarCampoSi(chatId, draft) {
         pendiente_campo: null,
       });
       if (siguiente === 'confirmando') {
-        await sendMsg(chatId, resumenBorrador(updated.datos), { reply_markup: tecladoConfirmar() });
+        await sendMsg(chatId, resumenBorrador(updated.datos), {
+          reply_markup: tecladoConfirmar(updated.datos.flujo === 'amenaza'),
+        });
       } else {
         await sendMsg(chatId, '📷 Agrega una <b>foto o video como evidencia</b> o pulsa <b>Omitir foto</b>.', {
           reply_markup: tecladoFoto(),
@@ -932,7 +1211,9 @@ async function aplicarCampoSi(chatId, draft) {
         video_file_id: pend.video_file_id || null,
         pendiente_campo: null,
       });
-      await sendMsg(chatId, resumenBorrador(updated.datos), { reply_markup: tecladoConfirmar() });
+      await sendMsg(chatId, resumenBorrador(updated.datos), {
+        reply_markup: tecladoConfirmar(updated.datos.flujo === 'amenaza'),
+      });
       return;
     }
   }
@@ -953,6 +1234,20 @@ async function aplicarCampoNo(chatId, draft) {
       await saveDraft(chatId, 'esperando_tipo', { pendiente_campo: null });
       await sendMsg(chatId, '⏸ Operación pausada para corrección. Elige nuevamente el tipo de afectación:', {
         reply_markup: tecladoTipoAgua(),
+      });
+      return;
+    case 'afectacion_amenaza':
+      await saveDraft(chatId, 'esperando_afectacion_amenaza', { pendiente_campo: null });
+      await sendMsg(
+        chatId,
+        '⏸ Operación pausada para corrección. Escribe nuevamente <b>qué peligro o afectación externa ves</b> (ej. poste caído, cable suelto, transformador, hueco en la vía):',
+        { reply_markup: { remove_keyboard: true } }
+      );
+      return;
+    case 'riesgo_amenaza':
+      await saveDraft(chatId, 'esperando_riesgo_amenaza', { pendiente_campo: null });
+      await sendMsg(chatId, '⏸ Operación pausada para corrección. Indica nuevamente el nivel de riesgo:', {
+        reply_markup: tecladoRiesgoAmenaza(),
       });
       return;
     case 'nombres':
@@ -1062,10 +1357,46 @@ async function manejarCallback(cq, draft) {
       });
       return;
     }
-    await saveDraft(chatId, 'esperando_tipo', { canton: 'Guayaquil', telegram_usuario }, true);
+    await saveDraft(chatId, 'esperando_tipo', { flujo: 'alerta', canton: 'Guayaquil', telegram_usuario }, true);
     await sendMsg(chatId, NOTA_INICIAL_REPORTE, {
       reply_markup: tecladoTipoAgua(),
     });
+    return;
+  }
+
+  if (action === 'start_amenaza') {
+    const waitSec = await enCooldown(chatId);
+    if (waitSec > 0) {
+      await sendMsg(chatId, `⏳ Espera ${waitSec}s antes de registrar otro reporte.`, {
+        reply_markup: menuInicio(),
+      });
+      return;
+    }
+    await saveDraft(
+      chatId,
+      'esperando_afectacion_amenaza',
+      { flujo: 'amenaza', canton: 'Guayaquil', telegram_usuario },
+      true
+    );
+    await sendMsg(chatId, NOTA_INICIAL_AMENAZA, {
+      reply_markup: { remove_keyboard: true },
+    });
+    return;
+  }
+
+  if (action === 'amn_riesgo_brigadas' || action === 'amn_riesgo_vial') {
+    if (draft.paso !== 'esperando_riesgo_amenaza') {
+      await reenviarPaso(chatId, draft, '⚠️ Ese botón no corresponde al paso actual.');
+      return;
+    }
+    const updated = await saveDraft(chatId, 'validando_riesgo_amenaza', {
+      pendiente_campo: {
+        tipo: 'riesgo_amenaza',
+        riesgo_clave: action,
+        riesgo_brigadas: action === 'amn_riesgo_brigadas',
+      },
+    });
+    await sendMsg(chatId, mensajeValidacionCampo(updated.datos), { reply_markup: tecladoValidarCampo() });
     return;
   }
 
@@ -1226,7 +1557,9 @@ async function manejarCallback(cq, draft) {
       return;
     }
     const updated = await saveDraft(chatId, 'confirmando', { photo_file_id: null, video_file_id: null });
-    await sendMsg(chatId, resumenBorrador(updated.datos), { reply_markup: tecladoConfirmar() });
+    await sendMsg(chatId, resumenBorrador(updated.datos), {
+      reply_markup: tecladoConfirmar(updated.datos.flujo === 'amenaza'),
+    });
     return;
   }
 
@@ -1278,7 +1611,7 @@ async function manejarMensaje(msg, draft) {
   const telegram_usuario = msg.from?.username ? `@${msg.from.username}` : null;
 
   if (/^\/start\b|^\/ayuda\b/i.test(texto)) {
-    await sendMsg(chatId, '🛡 <b>Sistema PAS · Pre-alertas Ciudadanas</b>\nSelecciona una opción:', {
+    await sendMsg(chatId, '🛡 <b>Sistema PAS · Pre-alertas y Pre-amenazas</b>\nSelecciona una opción:', {
       reply_markup: menuInicio(),
     });
     return;
@@ -1296,6 +1629,32 @@ async function manejarMensaje(msg, draft) {
   );
 
   switch (draft.paso) {
+    case 'esperando_afectacion_amenaza': {
+      if (!texto || tieneUbicacion || tieneFoto || tieneOtroArchivo) {
+        await reenviarPaso(
+          chatId,
+          draft,
+          '⚠️ Escribe en texto <b>qué peligro o afectación externa ves</b> (ej. poste caído, cable suelto, transformador, hueco en la vía).'
+        );
+        return;
+      }
+      const afectacionLimpia = limpiar(texto, 180);
+      if (!afectacionLimpia || afectacionLimpia.length < 3) {
+        await reenviarPaso(
+          chatId,
+          draft,
+          '⚠️ Describe brevemente la afectación (mínimo 3 caracteres). Ej. <i>cable eléctrico caído</i> o <i>hueco profundo en la calle</i>.'
+        );
+        return;
+      }
+      const updated = await saveDraft(chatId, 'validando_afectacion_amenaza', {
+        telegram_usuario: draft.datos?.telegram_usuario || telegram_usuario,
+        pendiente_campo: { tipo: 'afectacion_amenaza', afectacion: afectacionLimpia },
+      });
+      await sendMsg(chatId, mensajeValidacionCampo(updated.datos), { reply_markup: tecladoValidarCampo() });
+      return;
+    }
+
     case 'esperando_nombres': {
       if (!texto || tieneUbicacion || tieneFoto || tieneOtroArchivo) {
         await reenviarPaso(chatId, draft, '⚠️ Escribe tus <b>2 nombres y 2 apellidos</b> en texto.');
