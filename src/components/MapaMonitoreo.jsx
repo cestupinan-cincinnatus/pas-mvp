@@ -5,6 +5,7 @@ import { nombreCanton } from '../lib/cantones.js';
 import { META_PRIORIDAD } from '../lib/prioridad.js';
 import { ETIQUETA_AGUA, ETIQUETA_ESTADO, ETIQUETA_VIVIENDA, ETIQUETA_VULNERABLE } from '../lib/reportes.js';
 import { ETIQUETA_TIPO_PUNTO } from '../lib/puntosSeguros.js';
+import { codigoPreAmenaza, ETIQUETA_NIVEL_RIESGO } from '../lib/preAmenazas.js';
 import { dibujarLluvia } from './capaLluvia.js';
 
 const esc = (s) =>
@@ -49,6 +50,17 @@ function iconoPreAlerta(estado) {
   });
 }
 
+function iconoPreAmenaza(item) {
+  const color = item.riesgo_brigadas || item.nivel_riesgo === 'critico' ? '#DC2626' : '#D97706';
+  return L.divIcon({
+    className: '',
+    html: `<div style="display:flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:999px;background:${color};color:#fff;font-size:10px;font-weight:900;border:2px solid #FEF3C7;box-shadow:0 2px 6px rgba(0,0,0,.35)">AMN</div>`,
+    iconSize: [26, 26],
+    iconAnchor: [13, 13],
+    popupAnchor: [0, -12],
+  });
+}
+
 function popupPuntoSeguro(p) {
   const tipoTexto = ETIQUETA_TIPO_PUNTO[p.tipo] || 'Punto seguro';
   return `
@@ -79,6 +91,26 @@ function popupPreAlerta(pa) {
         ${pa.personas_estimadas ? `Personas estimadas: <b>${esc(pa.personas_estimadas)}</b><br/>` : ''}
         ${pa.personas_atrapadas ? `<b style="color:#DC2626">Posibles personas atrapadas</b><br/>` : ''}
         ${pa.relato ? `Relato: <i>"${esc(pa.relato)}"</i>` : ''}
+      </div>
+    </div>`;
+}
+
+function popupPreAmenaza(item) {
+  const cod = codigoPreAmenaza(item);
+  const riesgoTxt = ETIQUETA_NIVEL_RIESGO[item.nivel_riesgo] || item.nivel_riesgo || 'Medio';
+  return `
+    <div style="min-width:215px;font-family:inherit">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px">
+        <span style="background:#D97706;color:#fff;font-weight:800;font-size:10px;padding:2px 8px;border-radius:999px">PRE-AMENAZA</span>
+        <strong style="font-size:12px">${esc(cod)}</strong>
+      </div>
+      <div style="font-size:12px;font-weight:800;margin-bottom:4px">${esc(item.afectacion)}</div>
+      <div style="font-size:12px;line-height:1.45">
+        <b>${esc(item.canton)}</b> · ${esc(item.sector)}<br/>
+        ${item.referencia ? `Ref.: ${esc(item.referencia)}<br/>` : ''}
+        Riesgo: <b>${esc(riesgoTxt)}</b>${item.riesgo_brigadas ? ' · <b style="color:#DC2626">Riesgo brigadas</b>' : ''}<br/>
+        ${item.relato ? `Detalle: <i>"${esc(item.relato)}"</i><br/>` : ''}
+        <a href="https://maps.google.com/?q=${Number(item.lat)},${Number(item.lon)}" target="_blank" rel="noreferrer">Abrir en Google Maps ↗</a>
       </div>
     </div>`;
 }
@@ -131,6 +163,7 @@ export default function MapaMonitoreo({
   reportes,
   puntosSeguros = [],
   preAlertas = [],
+  preAmenazas = [],
   paso,
   capas,
   seleccionId,
@@ -142,7 +175,7 @@ export default function MapaMonitoreo({
   const mapa = useRef(null);
   const grupos = useRef({});
   const renderer = useRef(null);
-  const marcadores = useRef(new Map()); // id -> { marker, huella }
+  const marcadores = useRef(new Map());
   const reportesRef = useRef(reportes);
   const onSeleccionRef = useRef(onSeleccion);
   const popupTimerRef = useRef(null);
@@ -166,6 +199,7 @@ export default function MapaMonitoreo({
       lluvia: L.layerGroup(),
       puntosSeguros: L.layerGroup(),
       preAlertas: L.layerGroup(),
+      preAmenazas: L.layerGroup(),
       reportes: L.layerGroup(),
     };
     mapa.current = m;
@@ -210,7 +244,7 @@ export default function MapaMonitoreo({
   useEffect(() => {
     const m = mapa.current;
     if (!m) return;
-    ['cantones', 'lluvia', 'puntosSeguros', 'preAlertas', 'reportes'].forEach((k) => {
+    ['cantones', 'lluvia', 'puntosSeguros', 'preAlertas', 'preAmenazas', 'reportes'].forEach((k) => {
       const g = grupos.current[k];
       if (!g) return;
       if (capas[k] && !m.hasLayer(g)) g.addTo(m);
@@ -218,8 +252,9 @@ export default function MapaMonitoreo({
     });
     grupos.current.puntosSeguros?.eachLayer((l) => l.bringToFront && l.bringToFront());
     grupos.current.preAlertas?.eachLayer((l) => l.bringToFront && l.bringToFront());
+    grupos.current.preAmenazas?.eachLayer((l) => l.bringToFront && l.bringToFront());
     grupos.current.reportes?.eachLayer((l) => l.bringToFront && l.bringToFront());
-  }, [capas, cantones, wrf, puntosSeguros, preAlertas]);
+  }, [capas, cantones, wrf, puntosSeguros, preAlertas, preAmenazas]);
 
   useEffect(() => {
     const g = grupos.current.cantones;
@@ -272,6 +307,21 @@ export default function MapaMonitoreo({
         .addTo(g);
     });
   }, [preAlertas]);
+
+  useEffect(() => {
+    const g = grupos.current.preAmenazas;
+    if (!g) return;
+    g.clearLayers();
+    (preAmenazas || []).forEach((item) => {
+      if (!Number.isFinite(Number(item.lat)) || !Number.isFinite(Number(item.lon))) return;
+      L.marker([Number(item.lat), Number(item.lon)], {
+        icon: iconoPreAmenaza(item),
+        riseOnHover: true,
+      })
+        .bindPopup(popupPreAmenaza(item))
+        .addTo(g);
+    });
+  }, [preAmenazas]);
 
   useEffect(() => {
     const g = grupos.current.reportes;
