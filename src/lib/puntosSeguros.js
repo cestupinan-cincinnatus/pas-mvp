@@ -3,6 +3,8 @@ import { supabase } from './supabase.js';
 
 const CLAVE_CACHE = 'pas.puntos_seguros.cache.v1';
 const CLAVE_COLA = 'pas.puntos_seguros.cola.v1';
+const CAMPOS_PUNTO =
+  'id, nombre, tipo, canton, sector, lat, lon, capacidad, organizacion, contacto, horario, inicia_en, finaliza_en, activo, creado_por, creado_en';
 
 export const LIMITE_CONSULTA_BD = 6;
 export const TIPOS_FIJOS = ['albergue', 'acopio', 'ambos'];
@@ -50,6 +52,15 @@ function emitir(errorMsg = null) {
 
 emitir();
 
+function normalizarTimestamp(valor) {
+  if (!valor) return null;
+  const fecha = new Date(valor);
+  if (Number.isNaN(fecha.getTime())) {
+    throw new Error('Fecha u hora inválida en la vigencia del punto temporal.');
+  }
+  return fecha.toISOString();
+}
+
 function validarYNormalizar(datos, usuario) {
   if (!usuario?.id) throw new Error('Sesión requerida para guardar puntos seguros.');
 
@@ -64,6 +75,10 @@ function validarYNormalizar(datos, usuario) {
   const organizacion = String(datos.organizacion || '').trim() || null;
   const contacto = String(datos.contacto || '').trim() || null;
   const horario = String(datos.horario || '').trim() || null;
+
+  const esTemp = esPuntoTemporal(tipo);
+  const iniciaEn = esTemp ? normalizarTimestamp(datos.inicia_en) : null;
+  const finalizaEn = esTemp ? normalizarTimestamp(datos.finaliza_en) : null;
 
   if (nombre.length < 3 || nombre.length > 120) {
     throw new Error('El nombre debe tener entre 3 y 120 caracteres.');
@@ -92,6 +107,9 @@ function validarYNormalizar(datos, usuario) {
   if (horario && horario.length > 120) {
     throw new Error('El horario no puede superar los 120 caracteres.');
   }
+  if (iniciaEn && finalizaEn && new Date(finalizaEn) < new Date(iniciaEn)) {
+    throw new Error('La fecha y hora de fin no puede ser anterior a la de inicio.');
+  }
 
   return {
     nombre,
@@ -104,6 +122,8 @@ function validarYNormalizar(datos, usuario) {
     organizacion,
     contacto,
     horario,
+    inicia_en: iniciaEn,
+    finaliza_en: finalizaEn,
     activo: datos.activo !== false,
     creado_por: usuario.id,
   };
@@ -124,10 +144,7 @@ export async function consultarPuntosSegurosPagina({
 
   let query = supabase
     .from('puntos_seguros')
-    .select(
-      'id, nombre, tipo, canton, sector, lat, lon, capacidad, organizacion, contacto, horario, activo, creado_por, creado_en',
-      { count: 'exact' }
-    )
+    .select(CAMPOS_PUNTO, { count: 'exact' })
     .eq('activo', true);
 
   if (tipo && tipo !== 'todos') {
@@ -220,7 +237,7 @@ export async function crearPuntoSeguro(datos, usuario) {
     const { data, error } = await supabase
       .from('puntos_seguros')
       .insert(registro)
-      .select('id, nombre, tipo, canton, sector, lat, lon, capacidad, organizacion, contacto, horario, activo, creado_por, creado_en')
+      .select(CAMPOS_PUNTO)
       .single();
 
     if (!error && data) {
@@ -275,7 +292,7 @@ export async function actualizarPuntoSeguro(id, datos, usuario) {
     .from('puntos_seguros')
     .update(cambios)
     .eq('id', id)
-    .select('id, nombre, tipo, canton, sector, lat, lon, capacidad, organizacion, contacto, horario, activo, creado_por, creado_en')
+    .select(CAMPOS_PUNTO)
     .single();
 
   if (error) {
