@@ -10,6 +10,7 @@ import {
 } from '../lib/reportes.js';
 import { usePuntosSeguros } from '../lib/puntosSeguros.js';
 import { usePreAlertas } from '../lib/preAlertas.js';
+import { usePreAmenazas } from '../lib/preAmenazas.js';
 import { useDatosClima } from '../lib/useDatosClima.js';
 import { useUmbral } from '../lib/umbral.js';
 import { maximoPaso } from '../lib/wrf.js';
@@ -31,6 +32,7 @@ const KPIS = [
 
 const ITEMS_NUEVO = [
   { to: '/reportar', icono: 'flag', titulo: 'Nuevo reporte', desc: 'Registrar una emergencia con ubicación y personas afectadas' },
+  { to: '/pre-amenazas', icono: 'alert', titulo: 'Nueva pre-amenaza', desc: 'Registrar poste, cable, hueco o riesgo externo en vía' },
   { to: '/puntos-seguros', icono: 'home', titulo: 'Nuevo punto seguro', desc: 'Agregar un albergue o centro de acopio al mapa' },
   { to: '/entidades', icono: 'building', titulo: 'Nueva entidad', desc: 'Dar de alta una institución de respuesta', soloAdmin: true },
 ];
@@ -49,7 +51,6 @@ const iniciales = (nombre = '') =>
     .map((p) => p[0]?.toUpperCase() ?? '')
     .join('') || '?';
 
-/** Cierra un menú al hacer clic fuera (del elemento con data-menu="<nombre>") o con Escape. */
 function useCierreExterno(abierto, cerrar, nombre) {
   useEffect(() => {
     if (!abierto) return undefined;
@@ -193,6 +194,7 @@ export default function Dashboard() {
   const reportes = useReportes();
   const puntosSeguros = usePuntosSeguros();
   const preAlertas = usePreAlertas();
+  const preAmenazas = usePreAmenazas();
   const estadoSync = useEstadoReportes();
   const clima = useDatosClima();
   const [umbral] = useUmbral();
@@ -203,13 +205,14 @@ export default function Dashboard() {
     lluvia: true,
     puntosSeguros: true,
     preAlertas: true,
+    preAmenazas: true,
     reportes: true,
   });
   const [capasAbiertas, setCapasAbiertas] = useState(false);
   const [timelineAbierto, setTimelineAbierto] = useState(true);
   const [mapaPantallaCompleta, setMapaPantallaCompleta] = useState(false);
   const [seleccionId, setSeleccionId] = useState(null);
-  const [vistaMovil, setVistaMovil] = useState('mapa'); // mapa | reportes
+  const [vistaMovil, setVistaMovil] = useState('mapa');
   const [enLinea, setEnLinea] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
   const [menuCrearAbierto, setMenuCrearAbierto] = useState(false);
   const [menuUsuarioAbierto, setMenuUsuarioAbierto] = useState(false);
@@ -260,7 +263,6 @@ export default function Dashboard() {
     await sincronizarCola();
   };
 
-  // Indicadores que también funcionan como filtros rápidos del panel de reportes.
   const kpiActivo = (k) =>
     k === 'atendido'
       ? filtroEstado === 'atendido' && filtroSemaforo === 'todos'
@@ -364,6 +366,19 @@ export default function Dashboard() {
               {preAlertas.length > 0 && (
                 <span className="grid h-5 min-w-5 place-items-center rounded-full bg-violet-500 px-1.5 text-[11px] font-bold tabular-nums text-white">
                   {preAlertas.length}
+                </span>
+              )}
+            </Link>
+            <Link
+              to="/pre-amenazas"
+              aria-label={`Pre-amenazas (${preAmenazas.length})`}
+              className={`flex items-center gap-2 border-b-2 border-transparent px-3 text-sm font-semibold text-slate-300 hover:text-white ${CLASE_FOCO}`}
+            >
+              <Icono n="alert" size={16} />
+              Pre-amenazas
+              {preAmenazas.length > 0 && (
+                <span className="grid h-5 min-w-5 place-items-center rounded-full bg-amber-500 px-1.5 text-[11px] font-bold tabular-nums text-slate-950">
+                  {preAmenazas.length}
                 </span>
               )}
             </Link>
@@ -487,6 +502,19 @@ export default function Dashboard() {
                 )}
               </Link>
 
+              <Link
+                to="/pre-amenazas"
+                aria-label={`Pre-amenazas (${preAmenazas.length})`}
+                className={`relative grid h-10 w-10 place-items-center rounded-lg text-slate-200 hover:bg-white/10 ${CLASE_FOCO}`}
+              >
+                <Icono n="alert" size={20} />
+                {preAmenazas.length > 0 && (
+                  <span className="absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-amber-500 px-1 text-[10px] font-bold tabular-nums text-slate-950">
+                    {preAmenazas.length}
+                  </span>
+                )}
+              </Link>
+
               <div data-menu="usuario" className="relative">
                 <button
                   type="button"
@@ -576,6 +604,7 @@ export default function Dashboard() {
             reportes={reportes}
             puntosSeguros={puntosSeguros}
             preAlertas={preAlertas}
+            preAmenazas={preAmenazas}
             paso={paso}
             capas={capas}
             seleccionId={seleccionId}
@@ -621,6 +650,7 @@ export default function Dashboard() {
                   ['lluvia', 'Pronóstico WRF'],
                   ['puntosSeguros', 'Puntos seguros / acopio'],
                   ['preAlertas', `Pre-alertas Telegram (${preAlertas.length})`],
+                  ['preAmenazas', `Pre-amenazas (${preAmenazas.length})`],
                   ['reportes', 'Reportes PAS'],
                 ].map(([k, t]) => (
                   <label
