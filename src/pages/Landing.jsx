@@ -1,28 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import L from 'leaflet';
-import { LogoPAS, NombrePAS, InsigniaModoDatos } from '../components/Marca.jsx';
+import { LogoPAS, NombrePAS } from '../components/Marca.jsx';
 import Icono from '../components/Iconos.jsx';
-import { dibujarLluvia } from '../components/capaLluvia.js';
-import { valorCelda } from '../lib/wrf.js';
-import { nombreCanton } from '../lib/cantones.js';
-import { ESCALA_LLUVIA, MAPA_INICIAL } from '../lib/config.js';
-import { useDatosClima } from '../lib/useDatosClima.js';
+import { MAPA_INICIAL } from '../lib/config.js';
+import { obtenerParroquiasCanton, PARROQUIAS_POR_CANTON } from '../lib/parroquiasGuayaquil.js';
 import {
   consultarPuntosSegurosPagina,
+  esPuntoTemporal,
   ETIQUETA_TIPO_PUNTO,
   LIMITE_CONSULTA_BD,
   TIPOS_FIJOS,
   TIPOS_TEMPORALES,
   usePuntosSeguros,
 } from '../lib/puntosSeguros.js';
-import { leerUmbral } from '../lib/umbral.js';
 import { useAuth } from '../lib/auth.js';
 
 const BOT_PERSONAL_URL = 'https://t.me/pas_ecuador_bot';
 const BOT_ENTORNO_URL = 'https://t.me/pas_ecuador_bot?start=entorno';
-const CANAL_NOTICIAS_URL = 'https://t.me/pas_ecuador_bot'; // Reemplaza por el enlace de tu canal/chat de noticias en Telegram
-const QR_BOT_URL = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=10&data=${encodeURIComponent(BOT_PERSONAL_URL)}`;
+const CANAL_NOTICIAS_URL = 'https://t.me/pas_ecuador_bot'; // Reemplaza por tu canal/chat de noticias en Telegram
 
 const TELEGRAM_ANDROID = 'https://play.google.com/store/apps/details?id=org.telegram.messenger';
 const TELEGRAM_IOS = 'https://apps.apple.com/app/telegram-messenger/id686449807';
@@ -44,8 +40,8 @@ const irA = (id) => (e) => {
 };
 
 const SECCIONES = [
-  ['mapa-refugios', 'Mapa y refugios'],
-  ['jornadas', 'Jornadas temporales'],
+  ['mapa-puntos', 'Mapa y refugios'],
+  ['jornadas', 'Comida y medicinas'],
   ['protocolos', 'Protocolos'],
   ['guia-manual', 'Guía y manual'],
   ['directorio', 'Directorio'],
@@ -55,13 +51,13 @@ const QUE_ES = [
   {
     emoji: '🛡️',
     titulo: 'Proteger',
-    desc: 'Consulta zonas con lluvia intensa pronosticada, ubica refugios y prepárate con los protocolos de autoprotección.',
+    desc: 'Ubica refugios, centros de acopio y jornadas de comida y medicinas, y prepárate con los protocolos de autoprotección.',
     color: '#0284C7',
   },
   {
     emoji: '📣',
     titulo: 'Avisar',
-    desc: 'Reporta afectaciones personales o del entorno por Telegram o plataforma para que operadores actúen a tiempo.',
+    desc: 'Reporta afectaciones personales o del entorno por Telegram o plataforma para que los operadores actúen en territorio.',
     color: '#DC2626',
   },
   {
@@ -102,7 +98,7 @@ const PROTOCOLOS = [
     pasos: [
       'Prepara una mochila de emergencia: agua, alimentos no perecibles, linterna, radio, botiquín y medicinas.',
       'Guarda documentos importantes en una bolsa plástica sellada.',
-      'Conoce tu ruta de evacuación y el punto seguro o albergue más cercano.',
+      'Conoce tu ruta de evacuación y el punto seguro o refugio más cercano.',
       'Acuerda con tu familia un punto de encuentro y anota los teléfonos de emergencia.',
       'Limpia canaletas y desagües; sube enseres y artefactos a lugares altos.',
       'Revisa el pronóstico de lluvias y las alertas oficiales.',
@@ -136,51 +132,52 @@ const PROTOCOLOS = [
   },
 ];
 
-function maximosPorCelda(wrf) {
-  const { filas, cols } = wrf.malla;
-  const plano = new Array(filas * cols).fill(0);
-  for (let p = 0; p < wrf.pasos.length; p++) {
-    for (let f = 0; f < filas; f++) {
-      for (let c = 0; c < cols; c++) {
-        const v = valorCelda(wrf, p, f, c);
-        if (typeof v === 'number' && v > plano[f * cols + c]) plano[f * cols + c] = v;
-      }
-    }
-  }
-  return { malla: wrf.malla, pasos: ['max'], valores: [plano] };
-}
+function iconoPunto(tipo, seleccionado) {
+  const esTemp = esPuntoTemporal(tipo);
+  const simbolo =
+    tipo === 'entrega_insumos'
+      ? '🩺'
+      : tipo === 'brigada_medica'
+        ? '✚'
+        : tipo === 'acopio'
+          ? '📦'
+          : tipo === 'ambos'
+            ? '🏠'
+            : '⌂';
+  const estiloBase = esTemp
+    ? 'background:#059669;color:#fff;border-radius:9999px;width:28px;height:28px;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:900;box-shadow:0 2px 8px rgba(0,0,0,.45)'
+    : 'background:#0284C7;color:#fff;border-radius:8px;width:28px;height:28px;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:900;box-shadow:0 2px 8px rgba(0,0,0,.45)';
+  const extra = seleccionado ? ';outline:3px solid #facc15;transform:scale(1.15)' : '';
 
-function iconoRefugio(tipo, seleccionado) {
-  const simbolo = tipo === 'acopio' ? '📦' : tipo === 'ambos' ? '🏠' : '⌂';
-  const extra = seleccionado ? ' style="outline:3px solid #facc15;transform:scale(1.12)"' : '';
   return L.divIcon({
     className: '',
-    html: `<div class="pas-albergue"${extra}>${simbolo}</div>`,
+    html: `<div style="${estiloBase}${extra}">${simbolo}</div>`,
     iconSize: [28, 28],
     iconAnchor: [14, 14],
   });
 }
 
-function popupRefugio(p) {
-  const tipoLabel = ETIQUETA_TIPO_PUNTO[p.tipo] || 'Refugio / punto seguro';
+function popupPunto(p) {
+  const tipoLabel = ETIQUETA_TIPO_PUNTO[p.tipo] || 'Punto registrado';
+  const badgeColor = esPuntoTemporal(p.tipo) ? '#059669' : '#0284C7';
   return `
-    <div style="font-family:inherit;line-height:1.4">
-      <div style="font-size:11px;font-weight:800;color:#0284C7;text-transform:uppercase">${esc(tipoLabel)}</div>
-      <b>${esc(p.nombre)}</b><br/>
+    <div style="font-family:inherit;line-height:1.45;min-width:180px">
+      <div style="font-size:11px;font-weight:800;color:${badgeColor};text-transform:uppercase">${esc(tipoLabel)}</div>
+      <b style="font-size:14px">${esc(p.nombre)}</b><br/>
       ${p.canton || p.sector ? `${esc(p.canton || '')}${p.canton && p.sector ? ' · ' : ''}${esc(p.sector || '')}<br/>` : ''}
+      ${p.horario ? `Horario: <b>${esc(p.horario)}</b><br/>` : ''}
       ${p.capacidad != null ? `Capacidad aprox.: <b>${esc(p.capacidad)}</b> personas<br/>` : ''}
       ${p.organizacion ? `Entidad: ${esc(p.organizacion)}<br/>` : ''}
-      ${p.horario ? `Horario: ${esc(p.horario)}` : ''}
+      ${p.contacto ? `Contacto: ${esc(p.contacto)}` : ''}
     </div>`;
 }
 
-/** Mapa integrado al buscador de refugios: solo lluvia, cantones y refugios fijos. */
-function MapaBuscadorRefugios({ wrf, cantones, refugios, seleccionadoId, onSeleccionar, umbral }) {
+/** Mapa de refugios fijos y puntos temporales (comida, medicinas y jornadas). */
+function MapaPuntosYRefugios({ puntos, seleccionadoId, onSeleccionar }) {
   const el = useRef(null);
   const mapa = useRef(null);
-  const g = useRef({});
+  const capaPuntos = useRef(null);
   const marcadores = useRef(new Map());
-  const renderer = useRef(null);
 
   useEffect(() => {
     const m = L.map(el.current, { preferCanvas: true }).setView(MAPA_INICIAL.centro, MAPA_INICIAL.zoom);
@@ -188,16 +185,11 @@ function MapaBuscadorRefugios({ wrf, cantones, refugios, seleccionadoId, onSelec
       maxZoom: 18,
       attribution: '&copy; Colaboradores de OpenStreetMap',
     }).addTo(m);
-    m.attributionControl.addAttribution('Capa meteorológica referencial: Modelo WRF - INAMHI');
-    renderer.current = L.canvas({ padding: 0.3 });
-    g.current = {
-      cant: L.layerGroup().addTo(m),
-      lluvia: L.layerGroup().addTo(m),
-      alb: L.layerGroup().addTo(m),
-    };
 
+    capaPuntos.current = L.layerGroup().addTo(m);
     mapa.current = m;
     setTimeout(() => m.invalidateSize(), 200);
+
     return () => {
       m.remove();
       mapa.current = null;
@@ -206,37 +198,35 @@ function MapaBuscadorRefugios({ wrf, cantones, refugios, seleccionadoId, onSelec
   }, []);
 
   useEffect(() => {
-    if (!g.current.cant || !cantones) return;
-    g.current.cant.clearLayers();
-    L.geoJSON(cantones, {
-      style: { color: '#0284C7', weight: 1, fillOpacity: 0.02 },
-      onEachFeature: (f, l) => l.bindTooltip(nombreCanton(f.properties), { sticky: true, className: 'pas-tooltip' }),
-    }).addTo(g.current.cant);
-  }, [cantones]);
-
-  useEffect(() => {
-    if (!g.current.lluvia || !wrf) return;
-    dibujarLluvia(g.current.lluvia, maximosPorCelda(wrf), 0, renderer.current, umbral);
-  }, [wrf, umbral]);
-
-  useEffect(() => {
-    if (!g.current.alb) return;
-    g.current.alb.clearLayers();
+    if (!capaPuntos.current || !mapa.current) return;
+    capaPuntos.current.clearLayers();
     marcadores.current.clear();
 
-    (Array.isArray(refugios) ? refugios : []).forEach((p) => {
+    const lista = Array.isArray(puntos) ? puntos : [];
+    const bounds = [];
+
+    lista.forEach((p) => {
       const lat = Number(p.lat);
       const lon = Number(p.lon);
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+
       const marker = L.marker([lat, lon], {
-        icon: iconoRefugio(p.tipo, p.id === seleccionadoId),
+        icon: iconoPunto(p.tipo, p.id === seleccionadoId),
       })
-        .bindPopup(popupRefugio(p))
+        .bindPopup(popupPunto(p))
         .on('click', () => onSeleccionar?.(p.id))
-        .addTo(g.current.alb);
+        .addTo(capaPuntos.current);
+
       marcadores.current.set(p.id, marker);
+      bounds.push([lat, lon]);
     });
-  }, [refugios, seleccionadoId, onSeleccionar]);
+
+    if (!seleccionadoId && bounds.length === 1) {
+      mapa.current.setView(bounds[0], 14, { animate: true });
+    } else if (!seleccionadoId && bounds.length > 1) {
+      mapa.current.fitBounds(bounds, { padding: [36, 36], maxZoom: 14 });
+    }
+  }, [puntos, seleccionadoId, onSeleccionar]);
 
   useEffect(() => {
     if (!seleccionadoId || !mapa.current) return;
@@ -247,7 +237,7 @@ function MapaBuscadorRefugios({ wrf, cantones, refugios, seleccionadoId, onSelec
     marker.openPopup();
   }, [seleccionadoId]);
 
-  return <div ref={el} className="h-full w-full" aria-label="Mapa preventivo conectado al buscador de refugios" />;
+  return <div ref={el} className="h-full w-full" aria-label="Mapa de refugios, puntos de entrega y jornadas temporales" />;
 }
 
 function TarjetaContacto({ item }) {
@@ -312,62 +302,123 @@ function BarraPaginacion({ pagina, totalPaginas, totalRegistros, onCambiar, carg
 
 export default function Landing() {
   const { usuario } = useAuth();
-  const clima = useDatosClima();
-  const puntosMapa = usePuntosSeguros();
-  const umbral = leerUmbral();
+  const puntosRespaldo = usePuntosSeguros();
 
-  const [paginaFijos, setPaginaFijos] = useState(1);
-  const [fijosBD, setFijosBD] = useState([]);
-  const [totalFijosBD, setTotalFijosBD] = useState(0);
-  const [totalPaginasFijos, setTotalPaginasFijos] = useState(1);
-  const [cargandoFijos, setCargandoFijos] = useState(false);
+  // Filtros compartidos entre el mapa y el buscador de refugios / puntos
+  const [busqueda, setBusqueda] = useState('');
+  const [cantonFiltro, setCantonFiltro] = useState('todos');
+  const [parroquiaFiltro, setParroquiaFiltro] = useState('todos');
+  const [tipoFiltro, setTipoFiltro] = useState('todos'); // 'todos' | 'fijos' | 'temporales' | tipo exacto
+  const [paginaMapa, setPaginaMapa] = useState(1);
+  const [puntoSeleccionadoId, setPuntoSeleccionadoId] = useState(null);
 
-  const [busquedaRefugio, setBusquedaRefugio] = useState('');
-  const [tipoRefugio, setTipoRefugio] = useState('todos');
-  const [cantonRefugio, setCantonRefugio] = useState('todos');
-  const [refugioSeleccionadoId, setRefugioSeleccionadoId] = useState(null);
+  const [puntosBD, setPuntosBD] = useState([]);
+  const [totalBD, setTotalBD] = useState(0);
+  const [totalPaginasBD, setTotalPaginasBD] = useState(1);
+  const [cargandoPuntos, setCargandoPuntos] = useState(false);
 
+  // Estado paginado de puntos temporales (comida, medicinas, jornadas)
   const [paginaTemp, setPaginaTemp] = useState(1);
   const [tempBD, setTempBD] = useState([]);
   const [totalTempBD, setTotalTempBD] = useState(0);
   const [totalPaginasTemp, setTotalPaginasTemp] = useState(1);
   const [cargandoTemp, setCargandoTemp] = useState(false);
 
+  const cantonesDisponibles = useMemo(() => {
+    const base = Object.keys(PARROQUIAS_POR_CANTON);
+    const extras = (Array.isArray(puntosRespaldo) ? puntosRespaldo : [])
+      .map((p) => p.canton)
+      .filter(Boolean);
+    return Array.from(new Set([...base, ...extras])).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [puntosRespaldo]);
+
+  const parroquiasDelCanton = useMemo(() => {
+    if (cantonFiltro === 'todos') {
+      return Object.values(PARROQUIAS_POR_CANTON).flatMap((g) => [
+        ...(g.urbanas || []),
+        ...(g.rurales || []),
+      ]);
+    }
+    const grupo = obtenerParroquiasCanton(cantonFiltro);
+    return [...(grupo.urbanas || []), ...(grupo.rurales || [])];
+  }, [cantonFiltro]);
+
+  // Combinar búsqueda de texto + parroquia seleccionada para consultar a Supabase
+  const textoBusquedaEfectivo = useMemo(() => {
+    const q = busqueda.trim();
+    const par = parroquiaFiltro !== 'todos' ? parroquiaFiltro : '';
+    if (q && par) return `${par} ${q}`.trim();
+    return par || q;
+  }, [busqueda, parroquiaFiltro]);
+
   useEffect(() => {
     let activo = true;
-    setCargandoFijos(true);
+    setCargandoPuntos(true);
+
+    const tiposParam =
+      tipoFiltro === 'fijos'
+        ? TIPOS_FIJOS
+        : tipoFiltro === 'temporales'
+          ? TIPOS_TEMPORALES
+          : null;
+    const tipoExactoParam =
+      tipoFiltro !== 'todos' && tipoFiltro !== 'fijos' && tipoFiltro !== 'temporales'
+        ? tipoFiltro
+        : null;
+
     consultarPuntosSegurosPagina({
-      pagina: paginaFijos,
+      pagina: paginaMapa,
       tamano: LIMITE_CONSULTA_BD,
-      tipos: TIPOS_FIJOS,
+      tipos: tiposParam,
+      tipo: tipoExactoParam,
+      canton: cantonFiltro,
+      busqueda: textoBusquedaEfectivo,
     })
       .then((res) => {
         if (!activo) return;
-        setFijosBD(res.items);
-        setTotalFijosBD(res.total);
-        setTotalPaginasFijos(res.totalPaginas);
+        setPuntosBD(res.items);
+        setTotalBD(res.total);
+        setTotalPaginasBD(res.totalPaginas);
       })
       .catch(() => {
         if (!activo) return;
-        const fallback = (Array.isArray(puntosMapa) ? puntosMapa : [])
-          .filter((p) => TIPOS_FIJOS.includes(p.tipo))
-          .slice(0, LIMITE_CONSULTA_BD);
-        setFijosBD(fallback);
-        setTotalFijosBD(fallback.length);
-        setTotalPaginasFijos(1);
+        const q = textoBusquedaEfectivo.toLowerCase();
+        const filtrados = (Array.isArray(puntosRespaldo) ? puntosRespaldo : []).filter((p) => {
+          if (cantonFiltro !== 'todos' && p.canton !== cantonFiltro) return false;
+          if (tipoFiltro === 'fijos' && !TIPOS_FIJOS.includes(p.tipo)) return false;
+          if (tipoFiltro === 'temporales' && !TIPOS_TEMPORALES.includes(p.tipo)) return false;
+          if (
+            tipoFiltro !== 'todos' &&
+            tipoFiltro !== 'fijos' &&
+            tipoFiltro !== 'temporales' &&
+            p.tipo !== tipoFiltro
+          ) {
+            return false;
+          }
+          if (!q) return true;
+          const texto = `${p.nombre || ''} ${p.sector || ''} ${p.canton || ''} ${p.organizacion || ''}`.toLowerCase();
+          return q.split(/\s+/).every((palabra) => texto.includes(palabra));
+        });
+
+        const inicio = (paginaMapa - 1) * LIMITE_CONSULTA_BD;
+        const rebanada = filtrados.slice(inicio, inicio + LIMITE_CONSULTA_BD);
+        setPuntosBD(rebanada);
+        setTotalBD(filtrados.length);
+        setTotalPaginasBD(Math.max(1, Math.ceil(filtrados.length / LIMITE_CONSULTA_BD)));
       })
       .finally(() => {
-        if (activo) setCargandoFijos(false);
+        if (activo) setCargandoPuntos(false);
       });
 
     return () => {
       activo = false;
     };
-  }, [paginaFijos, puntosMapa]);
+  }, [paginaMapa, cantonFiltro, tipoFiltro, textoBusquedaEfectivo, puntosRespaldo]);
 
   useEffect(() => {
     let activo = true;
     setCargandoTemp(true);
+
     consultarPuntosSegurosPagina({
       pagina: paginaTemp,
       tamano: LIMITE_CONSULTA_BD,
@@ -381,7 +432,7 @@ export default function Landing() {
       })
       .catch(() => {
         if (!activo) return;
-        const fallback = (Array.isArray(puntosMapa) ? puntosMapa : [])
+        const fallback = (Array.isArray(puntosRespaldo) ? puntosRespaldo : [])
           .filter((p) => TIPOS_TEMPORALES.includes(p.tipo))
           .slice(0, LIMITE_CONSULTA_BD);
         setTempBD(fallback);
@@ -395,32 +446,16 @@ export default function Landing() {
     return () => {
       activo = false;
     };
-  }, [paginaTemp, puntosMapa]);
+  }, [paginaTemp, puntosRespaldo]);
 
-  const cantonesDisponibles = useMemo(() => {
-    const set = new Set(fijosBD.map((p) => p.canton).filter(Boolean));
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
-  }, [fijosBD]);
-
-  const refugiosFiltrados = useMemo(() => {
-    const q = busquedaRefugio.trim().toLowerCase();
-    return fijosBD.filter((p) => {
-      if (tipoRefugio !== 'todos' && p.tipo !== tipoRefugio) return false;
-      if (cantonRefugio !== 'todos' && p.canton !== cantonRefugio) return false;
-      if (!q) return true;
-      const texto = `${p.nombre || ''} ${p.sector || ''} ${p.canton || ''} ${p.organizacion || ''}`.toLowerCase();
-      return texto.includes(q);
-    });
-  }, [fijosBD, busquedaRefugio, tipoRefugio, cantonRefugio]);
-
-  const enfocarRefugioEnMapa = (id) => {
-    setRefugioSeleccionadoId(id);
-    document.getElementById('mapa-refugios')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const enfocarPuntoEnMapa = (id) => {
+    setPuntoSeleccionadoId(id);
+    document.getElementById('mapa-puntos')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   return (
     <div className="flex min-h-dvh flex-col bg-slate-950 text-humo">
-      {/* Encabezado único con navegación por anclas */}
+      {/* Navegación superior */}
       <header className="sticky top-0 z-[1100] border-b border-white/10 bg-slate-950/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-3">
           <a href="#inicio" onClick={irA('inicio')} className="flex items-center gap-2.5">
@@ -464,89 +499,65 @@ export default function Landing() {
       </header>
 
       <main className="flex-1">
-        {/* Hero con acciones claras y 1 solo QR */}
+        {/* Hero solo con botones (sin QR) */}
         <section id="inicio" className="scroll-mt-28 border-b border-white/10 bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950">
-          <div className="mx-auto grid max-w-6xl items-center gap-8 px-4 py-12 lg:grid-cols-12 lg:py-16">
-            <div className="space-y-5 lg:col-span-7">
-              <span className="inline-flex items-center gap-2 rounded-full border border-sky-400/30 bg-sky-500/10 px-3 py-1 text-xs font-bold uppercase tracking-wider text-sky-300">
-                Proteger · Avisar · Socorrer
-              </span>
-              <h1 className="text-3xl font-black leading-tight tracking-tight sm:text-5xl">
-                Protección comunitaria y respuesta ante lluvias e inundaciones
-              </h1>
-              <p className="max-w-2xl text-base leading-relaxed text-slate-300 sm:text-lg">
-                Reporta emergencias personales o daños en el entorno por Telegram o plataforma, ubica refugios en el mapa y mantente al día con entregas de alimentos y medicinas.
-              </p>
+          <div className="mx-auto max-w-5xl space-y-5 px-4 py-12 lg:py-16">
+            <span className="inline-flex items-center gap-2 rounded-full border border-sky-400/30 bg-sky-500/10 px-3 py-1 text-xs font-bold uppercase tracking-wider text-sky-300">
+              Proteger · Avisar · Socorrer
+            </span>
 
-              {/* Botones diferenciados de reporte y noticias */}
-              <div className="grid gap-3 pt-1 sm:grid-cols-2">
-                <a
-                  href={BOT_PERSONAL_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 text-sm font-black text-slate-950 shadow-lg shadow-sky-500/20 hover:bg-sky-400"
-                >
-                  <Icono n="bell" size={18} />
-                  Reportar alerta de afectación personal
-                </a>
+            <h1 className="text-3xl font-black leading-tight tracking-tight sm:text-5xl">
+              Protección comunitaria y respuesta ante lluvias e inundaciones
+            </h1>
 
-                <a
-                  href={BOT_ENTORNO_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 text-sm font-black text-slate-950 shadow-lg shadow-amber-400/15 hover:bg-amber-300"
-                >
-                  <Icono n="map" size={18} />
-                  Reportar alerta de afectación del entorno
-                </a>
-              </div>
+            <p className="max-w-3xl text-base leading-relaxed text-slate-300 sm:text-lg">
+              Reporta emergencias personales o daños en el entorno por Telegram o plataforma, ubica refugios y puntos de entrega de comida y medicinas en el mapa, y revisa los avisos de la ciudad.
+            </p>
 
-              <div className="flex flex-wrap items-center gap-3">
-                <a
-                  href={CANAL_NOTICIAS_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-emerald-400/35 bg-emerald-500/10 px-4 text-sm font-bold text-emerald-200 hover:bg-emerald-500/20"
-                >
-                  Chat de noticias en Telegram (alimentos y medicinas) ↗
-                </a>
-                <a
-                  href="#mapa-refugios"
-                  onClick={irA('mapa-refugios')}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/15 bg-slate-900 px-4 text-sm font-bold text-slate-100 hover:bg-slate-800"
-                >
-                  Buscar refugios en mapa
-                </a>
-              </div>
+            <div className="grid gap-3 pt-1 sm:grid-cols-2">
+              <a
+                href={BOT_PERSONAL_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 text-sm font-black text-slate-950 shadow-lg shadow-sky-500/20 hover:bg-sky-400"
+              >
+                <Icono n="bell" size={18} />
+                Reportar alerta de afectación personal
+              </a>
 
-              <p className="text-xs text-slate-400">
-                Los ciudadanos reportan vía Telegram y los operadores en territorio pueden registrar casos en plataforma. Si hay peligro inmediato para la vida, llama primero al <b className="text-amber-300">911</b>.
-              </p>
+              <a
+                href={BOT_ENTORNO_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 text-sm font-black text-slate-950 shadow-lg shadow-amber-400/15 hover:bg-amber-300"
+              >
+                <Icono n="map" size={18} />
+                Reportar alerta de afectación del entorno
+              </a>
             </div>
 
-            {/* Único QR del bot */}
-            <div className="lg:col-span-5">
-              <div className="mx-auto max-w-sm rounded-2xl border border-white/10 bg-slate-900/90 p-6 text-center shadow-2xl">
-                <div className="text-xs font-bold uppercase tracking-wider text-sky-300">
-                  Acceso rápido desde cámara
-                </div>
-                <h2 className="mt-1 text-xl font-black">Bot PAS en Telegram</h2>
-                <div className="mx-auto mt-4 w-fit rounded-2xl bg-white p-3 shadow-inner">
-                  <img
-                    src={QR_BOT_URL}
-                    alt="Código QR para abrir @pas_ecuador_bot en Telegram"
-                    width={200}
-                    height={200}
-                    loading="lazy"
-                    className="h-44 w-44 rounded-lg"
-                  />
-                </div>
-                <p className="mt-3 text-sm font-semibold text-slate-200">@pas_ecuador_bot</p>
-                <p className="mt-1 text-xs text-slate-400">
-                  Escanea para abrir el chat en tu teléfono.
-                </p>
-              </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <a
+                href={CANAL_NOTICIAS_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-emerald-400/35 bg-emerald-500/10 px-4 text-sm font-bold text-emerald-200 hover:bg-emerald-500/20"
+              >
+                Chat de noticias en Telegram (alimentos y medicinas) ↗
+              </a>
+
+              <a
+                href="#mapa-puntos"
+                onClick={irA('mapa-puntos')}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/15 bg-slate-900 px-4 text-sm font-bold text-slate-100 hover:bg-slate-800"
+              >
+                Buscar refugios y puntos en mapa
+              </a>
             </div>
+
+            <p className="text-xs text-slate-400">
+              Las personas pueden reportar mediante Telegram y los operadores en territorio registrarlos en plataforma. En peligro inmediato para la vida, llama primero al <b className="text-amber-300">911</b>.
+            </p>
           </div>
         </section>
 
@@ -555,7 +566,7 @@ export default function Landing() {
           <div>
             <h2 className="text-2xl font-black sm:text-3xl">¿Qué es PAS?</h2>
             <p className="mt-1 text-sm text-slate-400 sm:text-base">
-              Un sistema de protección para ciudadanos y operadores en territorio.
+              Sistema de protección para ciudadanos y operadores en territorio.
             </p>
           </div>
           <div className="grid gap-4 md:grid-cols-3">
@@ -577,44 +588,28 @@ export default function Landing() {
           </div>
         </section>
 
-        {/* Mapa + Buscador de refugios integrados */}
-        <section id="mapa-refugios" className="scroll-mt-28 border-y border-white/10 bg-slate-900/40">
+        {/* Mapa + Buscador conectado de refugios, puntos de entrega y puntos temporales */}
+        <section id="mapa-puntos" className="scroll-mt-28 border-y border-white/10 bg-slate-900/40">
           <div className="mx-auto max-w-6xl space-y-5 px-4 py-12">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-2xl font-black sm:text-3xl">Mapa preventivo y buscador de refugios</h2>
-                <p className="mt-1 text-sm text-slate-400">
-                  Lluvia pronosticada (≥ {umbral} mm en 3 h) y refugios/puntos seguros fijos. Filtra o toca un lugar para ubicarlo en el mapa.
-                </p>
-              </div>
-              <InsigniaModoDatos modo={clima.modo} />
+            <div>
+              <h2 className="text-2xl font-black sm:text-3xl">
+                Mapa de refugios, puntos de entrega de comida y medicinas
+              </h2>
+              <p className="mt-1 text-sm text-slate-400">
+                Ubica puntos seguros fijos y puntos temporales activos. Filtra por cantón, parroquia, tipo o nombre del refugio/sector.
+              </p>
             </div>
 
-            <div className="grid gap-3 rounded-2xl border border-white/10 bg-slate-900/70 p-4 sm:grid-cols-3">
-              <input
-                type="search"
-                value={busquedaRefugio}
-                onChange={(e) => setBusquedaRefugio(e.target.value)}
-                placeholder="Buscar refugio, sector o entidad..."
-                aria-label="Buscar refugio o punto seguro"
-                className="h-10 rounded-xl border border-white/10 bg-slate-950 px-3 text-sm text-humo placeholder:text-slate-500"
-              />
-
+            {/* 4 filtros conectados al mapa y a las tarjetas */}
+            <div className="grid gap-3 rounded-2xl border border-white/10 bg-slate-900/70 p-4 sm:grid-cols-2 lg:grid-cols-4">
               <select
-                value={tipoRefugio}
-                onChange={(e) => setTipoRefugio(e.target.value)}
-                aria-label="Filtrar por tipo de punto fijo"
-                className="h-10 rounded-xl border border-white/10 bg-slate-950 px-3 text-sm text-humo"
-              >
-                <option value="todos">Todos los tipos fijos</option>
-                <option value="albergue">Albergue temporal</option>
-                <option value="acopio">Centro de acopio</option>
-                <option value="ambos">Albergue y centro de acopio</option>
-              </select>
-
-              <select
-                value={cantonRefugio}
-                onChange={(e) => setCantonRefugio(e.target.value)}
+                value={cantonFiltro}
+                onChange={(e) => {
+                  setCantonFiltro(e.target.value);
+                  setParroquiaFiltro('todos');
+                  setPaginaMapa(1);
+                  setPuntoSeleccionadoId(null);
+                }}
                 aria-label="Filtrar por cantón"
                 className="h-10 rounded-xl border border-white/10 bg-slate-950 px-3 text-sm text-humo"
               >
@@ -623,47 +618,93 @@ export default function Landing() {
                   <option key={c} value={c}>{c}</option>
                 ))}
               </select>
-            </div>
 
-            <div className="h-[52vh] min-h-[340px] overflow-hidden rounded-2xl border border-white/15 shadow-2xl">
-              <MapaBuscadorRefugios
-                wrf={clima.wrf}
-                cantones={clima.cantones}
-                refugios={refugiosFiltrados}
-                seleccionadoId={refugioSeleccionadoId}
-                onSeleccionar={setRefugioSeleccionadoId}
-                umbral={umbral}
+              <select
+                value={parroquiaFiltro}
+                onChange={(e) => {
+                  setParroquiaFiltro(e.target.value);
+                  setPaginaMapa(1);
+                  setPuntoSeleccionadoId(null);
+                }}
+                aria-label="Filtrar por parroquia"
+                className="h-10 rounded-xl border border-white/10 bg-slate-950 px-3 text-sm text-humo"
+              >
+                <option value="todos">Todas las parroquias</option>
+                {parroquiasDelCanton.map((par) => (
+                  <option key={par} value={par}>{par}</option>
+                ))}
+              </select>
+
+              <select
+                value={tipoFiltro}
+                onChange={(e) => {
+                  setTipoFiltro(e.target.value);
+                  setPaginaMapa(1);
+                  setPuntoSeleccionadoId(null);
+                }}
+                aria-label="Filtrar por tipo de punto"
+                className="h-10 rounded-xl border border-white/10 bg-slate-950 px-3 text-sm text-humo"
+              >
+                <option value="todos">Todos los puntos</option>
+                <option value="fijos">Solo tipos fijos</option>
+                <option value="temporales">Solo puntos temporales</option>
+                <option value="albergue">Albergue temporal (fijo)</option>
+                <option value="acopio">Centro de acopio (fijo)</option>
+                <option value="ambos">Albergue y centro de acopio (fijo)</option>
+                <option value="entrega_insumos">Entrega de alimentos y medicinas (temporal)</option>
+                <option value="brigada_medica">Brigada médica (temporal)</option>
+              </select>
+
+              <input
+                type="search"
+                value={busqueda}
+                onChange={(e) => {
+                  setBusqueda(e.target.value);
+                  setPaginaMapa(1);
+                  setPuntoSeleccionadoId(null);
+                }}
+                placeholder="Refugio, sector o entidad..."
+                aria-label="Buscar por refugio o sector"
+                className="h-10 rounded-xl border border-white/10 bg-slate-950 px-3 text-sm text-humo placeholder:text-slate-500"
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-300 sm:text-sm">
-              <span className="flex items-center gap-2 font-bold">
-                <i className="flex h-6 w-6 items-center justify-center rounded-md bg-cian text-xs text-white">⌂</i> Refugio / punto seguro fijo
-              </span>
-              {ESCALA_LLUVIA.filter((e) => e.max > umbral).map((e) => (
-                <span key={e.etiqueta} className="flex items-center gap-1.5">
-                  <i className="inline-block h-4 w-4 rounded-sm" style={{ background: e.color }} />
-                  {e.etiqueta}
-                </span>
-              ))}
+            <div className="h-[52vh] min-h-[340px] overflow-hidden rounded-2xl border border-white/15 shadow-2xl">
+              <MapaPuntosYRefugios
+                puntos={puntosBD}
+                seleccionadoId={puntoSeleccionadoId}
+                onSeleccionar={setPuntoSeleccionadoId}
+              />
             </div>
 
-            {cargandoFijos && refugiosFiltrados.length === 0 ? (
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-300 sm:text-sm">
+              <span className="flex items-center gap-2 font-bold">
+                <i className="flex h-6 w-6 items-center justify-center rounded-md bg-sky-600 text-xs text-white">⌂</i>
+                Refugio / punto seguro fijo
+              </span>
+              <span className="flex items-center gap-2 font-bold">
+                <i className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-xs text-white">🩺</i>
+                Punto temporal (comida, medicinas y brigadas)
+              </span>
+            </div>
+
+            {cargandoPuntos && puntosBD.length === 0 ? (
               <div className="rounded-2xl border border-white/10 bg-slate-900/50 p-6 text-center text-sm text-slate-400">
-                Cargando refugios y puntos seguros…
+                Cargando puntos en el mapa…
               </div>
-            ) : refugiosFiltrados.length === 0 ? (
+            ) : puntosBD.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-white/15 p-6 text-center text-sm text-slate-400">
-                No hay refugios o puntos seguros activos que coincidan con el filtro.
+                No hay refugios ni puntos temporales que coincidan con los filtros seleccionados.
               </div>
             ) : (
               <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                {refugiosFiltrados.map((p) => {
-                  const activa = p.id === refugioSeleccionadoId;
+                {puntosBD.map((p) => {
+                  const esTemp = esPuntoTemporal(p.tipo);
+                  const activa = p.id === puntoSeleccionadoId;
                   return (
                     <article
                       key={p.id}
-                      onClick={() => enfocarRefugioEnMapa(p.id)}
+                      onClick={() => enfocarPuntoEnMapa(p.id)}
                       className={`cursor-pointer rounded-2xl border p-4 transition ${
                         activa
                           ? 'border-amber-400 bg-slate-900 ring-1 ring-amber-400/50'
@@ -671,10 +712,14 @@ export default function Landing() {
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-extrabold uppercase tracking-wider text-sky-300">
-                          {ETIQUETA_TIPO_PUNTO[p.tipo] || 'Punto seguro'}
+                        <span
+                          className={`text-xs font-extrabold uppercase tracking-wider ${
+                            esTemp ? 'text-emerald-300' : 'text-sky-300'
+                          }`}
+                        >
+                          {ETIQUETA_TIPO_PUNTO[p.tipo] || 'Punto registrado'}
                         </span>
-                        <span className="text-xs font-bold text-sky-300">Ver en mapa ↑</span>
+                        <span className="text-xs font-bold text-sky-300">Ubicar en mapa ↑</span>
                       </div>
                       <h3 className="mt-1 text-base font-black text-slate-50">{p.nombre}</h3>
                       <p className="mt-1 text-sm text-slate-300">
@@ -693,48 +738,31 @@ export default function Landing() {
             )}
 
             <BarraPaginacion
-              pagina={paginaFijos}
-              totalPaginas={totalPaginasFijos}
-              totalRegistros={totalFijosBD}
-              cargando={cargandoFijos}
+              pagina={paginaMapa}
+              totalPaginas={totalPaginasBD}
+              totalRegistros={totalBD}
+              cargando={cargandoPuntos}
               onCambiar={(n) => {
-                setRefugioSeleccionadoId(null);
-                setPaginaFijos(n);
+                setPuntoSeleccionadoId(null);
+                setPaginaMapa(n);
               }}
             />
 
-            <div className="flex flex-wrap gap-2 pt-1">
-              <a
-                href="https://alertasecuador.gob.ec/el_nino/zonas-expuestas/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="rounded-xl border border-white/15 bg-slate-900 px-3.5 py-2 text-xs font-bold text-slate-200 hover:bg-slate-800"
-              >
-                Alertas Ecuador: Zonas expuestas ↗
-              </a>
-              <a
-                href="https://alertasecuador.gob.ec/el_nino/alista-tu-plan-familiar/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="rounded-xl border border-white/15 bg-slate-900 px-3.5 py-2 text-xs font-bold text-slate-200 hover:bg-slate-800"
-              >
-                Alertas Ecuador: Plan familiar ↗
-              </a>
-            </div>
-
             <p className="text-xs text-slate-400">
-              Por privacidad, este mapa no muestra datos ni ubicaciones de familias que han reportado afectaciones. Solo muestra refugios o centros de acopio fijos registrados.
+              Por privacidad, este mapa no muestra datos ni ubicaciones de familias que han reportado afectaciones. Solo muestra refugios, centros de acopio y puntos temporales registrados.
             </p>
           </div>
         </section>
 
-        {/* Jornadas temporales de salud, alimentos y medicinas */}
+        {/* Puntos temporales de comida, medicinas y atención médica */}
         <section id="jornadas" className="scroll-mt-28 mx-auto max-w-6xl space-y-5 px-4 py-12">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <h2 className="text-2xl font-black sm:text-3xl">Jornadas temporales de salud, alimentos y medicinas</h2>
+              <h2 className="text-2xl font-black sm:text-3xl">
+                Puntos temporales de comida, medicinas y atención médica
+              </h2>
               <p className="mt-1 text-sm text-slate-400">
-                Eventos temporales en sectores definidos: consulta qué días, en qué horario y dónde se realizan.
+                Atención y entregas temporales en sectores específicos: revisa días, horario y punto de atención.
               </p>
             </div>
             <a
@@ -743,17 +771,17 @@ export default function Landing() {
               rel="noopener noreferrer"
               className="inline-flex min-h-[40px] items-center rounded-xl border border-emerald-400/35 bg-emerald-500/10 px-3.5 text-xs font-bold text-emerald-200 hover:bg-emerald-500/20"
             >
-              Avisos en chat de noticias de Telegram ↗
+              Chat de noticias en Telegram ↗
             </a>
           </div>
 
           {cargandoTemp && tempBD.length === 0 ? (
             <div className="rounded-2xl border border-white/10 bg-slate-900/50 p-6 text-center text-sm text-slate-400">
-              Cargando jornadas temporales…
+              Cargando puntos temporales…
             </div>
           ) : tempBD.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-white/15 p-6 text-center text-sm text-slate-400">
-              Por el momento no hay jornadas temporales activas registradas.
+              Por el momento no hay puntos temporales de comida, medicinas o atención médica activos.
             </div>
           ) : (
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -771,11 +799,11 @@ export default function Landing() {
                           : 'bg-emerald-500/20 text-emerald-300'
                       }`}
                     >
-                      {ETIQUETA_TIPO_PUNTO[ev.tipo] || 'Jornada temporal'}
+                      {ETIQUETA_TIPO_PUNTO[ev.tipo] || 'Punto temporal'}
                     </span>
                     <h3 className="mt-2 text-lg font-black text-slate-50">{ev.nombre}</h3>
                     <p className="mt-1 text-sm font-semibold text-slate-200">
-                      Sector: {ev.canton} · {ev.sector}
+                      {ev.canton} · {ev.sector}
                     </p>
                     <div className="mt-3 space-y-1.5 rounded-xl bg-slate-950/70 p-3 text-xs text-slate-300">
                       <div>
@@ -841,7 +869,7 @@ export default function Landing() {
           </div>
         </section>
 
-        {/* Sección única: Guía de reporte y Manual de uso */}
+        {/* Sección única: Guía y manual de uso */}
         <section id="guia-manual" className="scroll-mt-28 mx-auto max-w-6xl space-y-6 px-4 py-12">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
@@ -865,21 +893,21 @@ export default function Landing() {
             <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-5">
               <h3 className="text-lg font-black">1. Afectación personal</h3>
               <p className="mt-1.5 text-sm leading-relaxed text-slate-300">
-                Usa el botón de <b>afectación personal</b> en Telegram para pre-alertas de tu vivienda o familia: indica sector, referencia y personas que requieren apoyo.
+                Usa el botón de <b>afectación personal</b> en Telegram para pre-alertas de tu vivienda o familia: indica cantón, parroquia/sector, referencia y personas que requieren apoyo.
               </p>
             </div>
 
             <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-5">
               <h3 className="text-lg font-black">2. Afectación del entorno</h3>
               <p className="mt-1.5 text-sm leading-relaxed text-slate-300">
-                Usa el botón de <b>afectación del entorno</b> para avisar sobre huecos, postes caídos, vías cerradas o alcantarillas dañadas en la calle.
+                Usa el botón de <b>afectación del entorno</b> para reportar huecos, postes caídos, vías cerradas o alcantarillas dañadas en la calle.
               </p>
             </div>
 
             <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-5">
               <h3 className="text-lg font-black">3. Noticias y Telegram</h3>
               <p className="mt-1.5 text-sm leading-relaxed text-slate-300">
-                Únete al chat de noticias para enterarte de entregas de alimentos, medicinas y avisos útiles. Si no tienes Telegram, instálalo desde tu tienda oficial:
+                Entra al chat de noticias para saber dónde y cuándo habrá entrega de alimentos, medicinas y avisos adicionales. Si aún no tienes Telegram:
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <a
@@ -913,9 +941,9 @@ export default function Landing() {
           <div className="rounded-2xl border border-sky-400/30 bg-sky-500/10 p-5">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <h3 className="text-lg font-black text-sky-100">Operadores y equipos en territorio</h3>
+                <h3 className="text-lg font-black text-sky-100">Operadores en territorio</h3>
                 <p className="mt-1 text-sm text-sky-100/85">
-                  Prioriza pre-alertas, registra afectaciones en plataforma, administra refugios fijos y jornadas temporales, y da seguimiento a cada caso.
+                  Revisa y prioriza pre-alertas, registra afectaciones en plataforma, administra refugios fijos y puntos temporales, y da seguimiento a cada caso.
                 </p>
               </div>
               <Link
