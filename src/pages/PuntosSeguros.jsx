@@ -15,6 +15,13 @@ import {
 import { LogoPAS, NombrePAS } from '../components/Marca.jsx';
 import MiniMapa from '../components/MiniMapa.jsx';
 
+const OPCIONES_HORARIO_FIJO = [
+  '24 horas',
+  '08:00 – 17:00',
+  '08:00 – 20:00',
+  'Personalizado',
+];
+
 const FORM_INICIAL = {
   nombre: '',
   tipo: 'albergue',
@@ -25,8 +32,41 @@ const FORM_INICIAL = {
   capacidad: '',
   organizacion: '',
   contacto: '',
+  modoHorarioFijo: '24 horas',
   horario: '24 horas',
+  inicia_en: '',
+  finaliza_en: '',
 };
+
+function aInputDatetimeLocal(iso) {
+  if (!iso) return '';
+  const fecha = new Date(iso);
+  if (Number.isNaN(fecha.getTime())) return '';
+  const offsetMs = fecha.getTimezoneOffset() * 60000;
+  return new Date(fecha.getTime() - offsetMs).toISOString().slice(0, 16);
+}
+
+function formatearFechaHora(iso) {
+  if (!iso) return '';
+  const fecha = new Date(iso);
+  if (Number.isNaN(fecha.getTime())) return String(iso);
+  return fecha.toLocaleString('es-EC', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function resumenVigencia(punto) {
+  const inicio = formatearFechaHora(punto.inicia_en);
+  const fin = formatearFechaHora(punto.finaliza_en);
+  if (inicio && fin) return `Del ${inicio} al ${fin}`;
+  if (inicio) return `Desde ${inicio}`;
+  if (fin) return `Hasta ${fin}`;
+  return punto.horario || null;
+}
 
 export default function PuntosSeguros() {
   const { usuario } = useAuth();
@@ -63,13 +103,33 @@ export default function PuntosSeguros() {
   const cambiar = (k, v) =>
     setForm((f) => {
       if (k === 'tipo') {
-        const eraTemp = esPuntoTemporal(f.tipo);
         const esTemp = esPuntoTemporal(v);
-        let horario = f.horario;
-        if (esTemp && (!horario || horario === '24 horas')) horario = '';
-        if (!esTemp && eraTemp && !horario) horario = '24 horas';
-        return { ...f, tipo: v, horario };
+        if (esTemp) {
+          return {
+            ...f,
+            tipo: v,
+            horario: f.horario === '24 horas' ? '' : f.horario,
+          };
+        }
+        const modo = OPCIONES_HORARIO_FIJO.includes(f.horario) ? f.horario : '24 horas';
+        return {
+          ...f,
+          tipo: v,
+          modoHorarioFijo: modo,
+          horario: modo === 'Personalizado' ? f.horario : modo,
+          inicia_en: '',
+          finaliza_en: '',
+        };
       }
+
+      if (k === 'modoHorarioFijo') {
+        return {
+          ...f,
+          modoHorarioFijo: v,
+          horario: v === 'Personalizado' ? '' : v,
+        };
+      }
+
       return { ...f, [k]: v };
     });
 
@@ -81,6 +141,14 @@ export default function PuntosSeguros() {
   const iniciarEdicion = (punto) => {
     setMensaje(null);
     setEditandoId(punto.id);
+    const esTemp = esPuntoTemporal(punto.tipo);
+    const horarioActual = punto.horario || '';
+    const modoFijo = !esTemp && OPCIONES_HORARIO_FIJO.slice(0, -1).includes(horarioActual)
+      ? horarioActual
+      : !esTemp && horarioActual
+        ? 'Personalizado'
+        : '24 horas';
+
     setForm({
       nombre: punto.nombre || '',
       tipo: punto.tipo || 'albergue',
@@ -91,7 +159,10 @@ export default function PuntosSeguros() {
       capacidad: punto.capacidad ?? '',
       organizacion: punto.organizacion || '',
       contacto: punto.contacto || '',
-      horario: punto.horario || '',
+      modoHorarioFijo: modoFijo,
+      horario: horarioActual,
+      inicia_en: aInputDatetimeLocal(punto.inicia_en),
+      finaliza_en: aInputDatetimeLocal(punto.finaliza_en),
     });
     if (Number.isFinite(Number(punto.lat)) && Number.isFinite(Number(punto.lon))) {
       setMostrarMapa(true);
@@ -134,26 +205,48 @@ export default function PuntosSeguros() {
   const enviar = async (e) => {
     e.preventDefault();
     setMensaje(null);
+
+    if (esTemporalForm && form.inicia_en && form.finaliza_en) {
+      if (new Date(form.finaliza_en) < new Date(form.inicia_en)) {
+        setMensaje({
+          tipo: 'error',
+          texto: 'La fecha y hora de fin no puede ser anterior a la de inicio.',
+        });
+        return;
+      }
+    }
+
     setGuardando(true);
     try {
+      const horarioFinal = esTemporalForm
+        ? String(form.horario || '').trim()
+        : form.modoHorarioFijo === 'Personalizado'
+          ? String(form.horario || '').trim() || '24 horas'
+          : form.modoHorarioFijo || '24 horas';
+
+      const payload = {
+        ...form,
+        horario: horarioFinal,
+      };
+
       if (editandoId) {
-        const res = await actualizarPuntoSeguro(editandoId, form, usuario);
+        const res = await actualizarPuntoSeguro(editandoId, payload, usuario);
         cancelarEdicion();
         setMensaje({
           tipo: 'ok',
           texto: res.offline
-            ? 'Punto actualizado en cola local.'
-            : 'Punto actualizado correctamente.',
+            ? 'Registro actualizado en cola local.'
+            : 'Registro actualizado correctamente.',
         });
       } else {
-        const res = await crearPuntoSeguro(form, usuario);
+        const res = await crearPuntoSeguro(payload, usuario);
         setForm(FORM_INICIAL);
         setPagina(1);
         setMensaje({
           tipo: 'ok',
           texto: res.offline
             ? 'Guardado en cola local. Se subirá automáticamente cuando vuelva la señal.'
-            : 'Guardado en Supabase y visible en la página principal.',
+            : 'Guardado en Supabase y visible en la plataforma.',
         });
       }
     } catch (err) {
@@ -169,9 +262,9 @@ export default function PuntosSeguros() {
     try {
       await desactivarPuntoSeguro(id);
       if (editandoId === id) cancelarEdicion();
-      setMensaje({ tipo: 'ok', texto: 'Punto cerrado (desactivado).' });
+      setMensaje({ tipo: 'ok', texto: 'Registro cerrado (desactivado).' });
     } catch (err) {
-      setMensaje({ tipo: 'error', texto: err?.message || 'No tienes permiso para desactivar este punto.' });
+      setMensaje({ tipo: 'error', texto: err?.message || 'No tienes permiso para desactivar este registro.' });
     } finally {
       setOcupadoId(null);
     }
@@ -235,7 +328,7 @@ export default function PuntosSeguros() {
             )}
           </div>
           <p className="mt-1 text-sm text-slate-600">
-            Lugares fijos (albergue, acopio) aparecen en el mapa y buscador. Brigadas y entregas aparecen en tarjetas temporales.
+            Define puntos fijos (refugios y acopio) o jornadas temporales (comida, medicinas y brigadas) con su vigencia.
           </p>
 
           <form onSubmit={enviar} className="mt-4 space-y-3">
@@ -245,7 +338,7 @@ export default function PuntosSeguros() {
                 required
                 value={form.nombre}
                 onChange={(e) => cambiar('nombre', e.target.value)}
-                placeholder={esTemporalForm ? 'Ej. Brigada médica comunitaria' : 'Ej. Coliseo Abel Jiménez Parra'}
+                placeholder={esTemporalForm ? 'Ej. Entrega de kits y medicinas' : 'Ej. Coliseo Abel Jiménez Parra'}
                 className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
@@ -258,14 +351,14 @@ export default function PuntosSeguros() {
                   onChange={(e) => cambiar('tipo', e.target.value)}
                   className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 >
-                  <optgroup label="Lugares fijos (mapa y buscador)">
+                  <optgroup label="Puntos fijos">
                     <option value="albergue">Albergue temporal</option>
                     <option value="acopio">Centro de acopio</option>
                     <option value="ambos">Albergue y acopio</option>
                   </optgroup>
-                  <optgroup label="Atención temporal (tarjetas)">
-                    <option value="brigada_medica">Brigada médica</option>
+                  <optgroup label="Puntos temporales">
                     <option value="entrega_insumos">Entrega de alimentos y medicinas</option>
+                    <option value="brigada_medica">Brigada médica</option>
                   </optgroup>
                 </select>
               </div>
@@ -284,12 +377,12 @@ export default function PuntosSeguros() {
             </div>
 
             <div>
-              <label className="block text-xs font-bold uppercase text-slate-600">Sector / Dirección *</label>
+              <label className="block text-xs font-bold uppercase text-slate-600">Parroquia / Sector / Dirección *</label>
               <input
                 required
                 value={form.sector}
                 onChange={(e) => cambiar('sector', e.target.value)}
-                placeholder="Ej. Samanes, junto al parque"
+                placeholder="Ej. Tarqui · Samanes, junto al parque"
                 className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
@@ -347,31 +440,81 @@ export default function PuntosSeguros() {
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-xs font-bold uppercase text-slate-600">Capacidad (personas)</label>
-                <input
-                  type="number"
-                  min="0"
-                  max="50000"
-                  value={form.capacidad}
-                  onChange={(e) => cambiar('capacidad', e.target.value)}
-                  placeholder="Ej. 200"
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                />
+            {esTemporalForm ? (
+              <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3">
+                <div className="text-xs font-extrabold uppercase text-emerald-900">
+                  Vigencia del punto temporal
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700">Inicia en (fecha y hora)</label>
+                    <input
+                      type="datetime-local"
+                      value={form.inicia_en}
+                      onChange={(e) => cambiar('inicia_en', e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700">Finaliza en (fecha y hora)</label>
+                    <input
+                      type="datetime-local"
+                      value={form.finaliza_en}
+                      onChange={(e) => cambiar('finaliza_en', e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700">Horario / nota adicional (opcional)</label>
+                  <input
+                    value={form.horario}
+                    onChange={(e) => cambiar('horario', e.target.value)}
+                    placeholder="Ej. Hasta agotar stock"
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                </div>
               </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-600">Capacidad (personas)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="50000"
+                    value={form.capacidad}
+                    onChange={(e) => cambiar('capacidad', e.target.value)}
+                    placeholder="Ej. 200"
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-600">Horario</label>
+                  <select
+                    value={form.modoHorarioFijo}
+                    onChange={(e) => cambiar('modoHorarioFijo', e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    {OPCIONES_HORARIO_FIJO.map((op) => (
+                      <option key={op} value={op}>{op}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {!esTemporalForm && form.modoHorarioFijo === 'Personalizado' && (
               <div>
-                <label className="block text-xs font-bold uppercase text-slate-600">
-                  {esTemporalForm ? 'Días y horario' : 'Horario'}
-                </label>
+                <label className="block text-xs font-bold uppercase text-slate-600">Horario personalizado</label>
                 <input
                   value={form.horario}
                   onChange={(e) => cambiar('horario', e.target.value)}
-                  placeholder={esTemporalForm ? 'Ej. Sáb 12 y Dom 13 · 08:00–13:00' : 'Ej. 24 horas o 08:00–18:00'}
+                  placeholder="Ej. Lunes a viernes 08:00 – 16:00"
                   className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
-            </div>
+            )}
 
             <div>
               <label className="block text-xs font-bold uppercase text-slate-600">Fundación / Entidad responsable</label>
@@ -409,8 +552,8 @@ export default function PuntosSeguros() {
                 : editandoId
                   ? 'Guardar cambios'
                   : esTemporalForm
-                    ? 'Guardar jornada temporal'
-                    : 'Guardar punto seguro'}
+                    ? 'Guardar punto temporal'
+                    : 'Guardar punto fijo'}
             </button>
           </form>
         </section>
@@ -451,6 +594,7 @@ export default function PuntosSeguros() {
                 const esGestionable = usuario?.rol === 'admin' || p.creado_por === usuario?.id;
                 const ocupado = ocupadoId === p.id;
                 const temporal = esPuntoTemporal(p.tipo);
+                const vigencia = resumenVigencia(p);
                 return (
                   <article key={p.id} className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
                     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -476,7 +620,10 @@ export default function PuntosSeguros() {
                         <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-700">
                           {p.organizacion && <span>Entidad: <b>{p.organizacion}</b></span>}
                           {p.capacidad != null && <span>Capacidad: <b>{p.capacidad}</b> pers.</span>}
-                          {p.horario && <span>{temporal ? 'Días y horario' : 'Horario'}: <b>{p.horario}</b></span>}
+                          {vigencia && <span>{temporal ? 'Vigencia' : 'Horario'}: <b>{vigencia}</b></span>}
+                          {temporal && p.horario && (p.inicia_en || p.finaliza_en) && (
+                            <span>Nota: <b>{p.horario}</b></span>
+                          )}
                           {p.contacto && <span>Contacto: <b>{p.contacto}</b></span>}
                         </div>
                       </div>
