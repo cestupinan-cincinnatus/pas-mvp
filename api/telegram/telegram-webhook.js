@@ -11,7 +11,6 @@ const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const TELEGRAM_WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET;
 const TELEGRAM_STAFF_CHAT_ID = process.env.TELEGRAM_STAFF_CHAT_ID;
-const TELEGRAM_PUBLIC_CHANNEL_ID = process.env.TELEGRAM_PUBLIC_CHANNEL_ID || '';
 const INFO_URL = process.env.PAS_INFO_URL || '';
 const EMERGENCY_URL = process.env.PAS_EMERGENCY_URL || INFO_URL;
 const COOLDOWN_SECONDS = 45;
@@ -175,7 +174,7 @@ const NOTA_INICIAL_AMENAZA = [
   '• Sirve para alertar peligros en calle o entorno que amenazan a vecinos y brigadas en campo.',
   '• Proporcionar <b>información falsa</b> puede acarrear <b>sanciones</b>.',
   '• Hazlo desde un <b>lugar seguro</b> (aléjate de cables, postes o transformadores).',
-  '• Los datos de contacto se usan para verificación interna; el aviso comunitario solo publica la ubicación y el riesgo.',
+  '• Los datos de contacto se usan para verificación interna; el aviso comunitario solo publica la ubicación y el riesgo una vez confirmada.',
   '',
   '🔎 <b>Paso 1:</b> Escribe con tus palabras <b>qué peligro o afectación externa estás viendo</b> (mín. 3 caracteres).',
   '<i>Ejemplos: poste de luz caído, cable eléctrico suelto, explosión o chispas en transformador, hueco o socavón profundo en la vía, árbol caído bloqueando el paso.</i>',
@@ -288,7 +287,7 @@ const tecladoAvisoSinFoto = () => ({
 
 const tecladoConfirmar = (esAmenaza = false) => ({
   inline_keyboard: [
-    [{ text: esAmenaza ? '✅ Confirmar y publicar pre-amenaza' : '✅ Confirmar y registrar alerta', callback_data: 'confirm_alert' }],
+    [{ text: esAmenaza ? '✅ Confirmar y enviar pre-amenaza' : '✅ Confirmar y registrar alerta', callback_data: 'confirm_alert' }],
     [
       { text: '📍 Cambiar ubicación', callback_data: 'edit_loc' },
       { text: '📝 Editar relato', callback_data: 'edit_relato' },
@@ -777,46 +776,6 @@ async function notificarPreAmenaza(amenaza, d, chatId) {
   return { staffMsgId };
 }
 
-  // Canal/grupo ciudadano abierto: SIN datos personales (sin cédula, teléfono, nombres ni @usuario)
-  let publicMsgId = null;
-  if (TELEGRAM_PUBLIC_CHANNEL_ID) {
-    const publicLines = [
-      `⚠️ <b>Aviso comunitario de riesgo · ${codEsc}</b>`,
-      `• <b>Situación reportada:</b> <b>${esc(d.afectacion || 'Peligro en vía / entorno')}</b>`,
-      `• <b>Sector:</b> ${esc(d.canton || 'Guayaquil')} · ${esc(d.sector || 'Sector reportado')}${d.referencia ? ` (${esc(d.referencia)})` : ''}`,
-      `• <b>Precaución:</b> ${esc(riesgoLabel)}`,
-      d.relato ? `• <b>Detalle:</b> ${esc(d.relato)}` : null,
-      `• <b>Ubicación:</b> <a href="${esc(mapaUrl)}">Ver en Google Maps</a>`,
-      '',
-      '<i>Reporte ciudadano preliminar sujeto a verificación en campo. Mantén distancia de zonas de riesgo y llama al 911 ante emergencia inmediata.</i>',
-    ]
-      .filter(Boolean)
-      .join('\n');
-
-    const pubRes = await sendMsg(TELEGRAM_PUBLIC_CHANNEL_ID, publicLines, {
-      disable_web_page_preview: false,
-    });
-    publicMsgId = pubRes?.result?.message_id || null;
-    if (pubRes?.ok) {
-      if (d.video_file_id) {
-        await tg('sendVideo', {
-          chat_id: TELEGRAM_PUBLIC_CHANNEL_ID,
-          video: d.video_file_id,
-          caption: `🎥 Evidencia · ${cod}`,
-        });
-      } else if (d.photo_file_id) {
-        await tg('sendPhoto', {
-          chat_id: TELEGRAM_PUBLIC_CHANNEL_ID,
-          photo: d.photo_file_id,
-          caption: `📷 Evidencia · ${cod}`,
-        });
-      }
-    }
-  }
-
-  return { staffMsgId, publicMsgId };
-}
-
 // ---------- Confirmar alerta o pre-amenaza final ----------
 async function confirmarAlerta(cq, chatId, telegram_usuario) {
   const { data: reclamado, error: eClaim } = await supabase
@@ -884,12 +843,9 @@ async function confirmarAlerta(cq, chatId, telegram_usuario) {
       return;
     }
 
-    const { staffMsgId, publicMsgId } = await notificarPreAmenaza(insertada, { ...d, ...filaAmenaza }, chatId);
-    const updates = {};
-    if (staffMsgId) updates.staff_message_id = staffMsgId;
-    if (publicMsgId) updates.canal_publico_message_id = publicMsgId;
-    if (Object.keys(updates).length > 0) {
-      await supabase.from('pre_amenazas').update(updates).eq('id', insertada.id);
+    const { staffMsgId } = await notificarPreAmenaza(insertada, { ...d, ...filaAmenaza }, chatId);
+    if (staffMsgId) {
+      await supabase.from('pre_amenazas').update({ staff_message_id: staffMsgId }).eq('id', insertada.id);
     }
 
     await sendMsg(
@@ -898,9 +854,7 @@ async function confirmarAlerta(cq, chatId, telegram_usuario) {
         `✅ <b>Pre-amenaza registrada (${esc(codigoAmenaza(insertada))})</b>`,
         `⚠️ ${esc(filaAmenaza.afectacion)}`,
         `📍 ${d.lat.toFixed(5)}, ${d.lon.toFixed(5)} · Sector: ${esc(filaAmenaza.sector)}`,
-        publicMsgId
-          ? 'Se notificó al equipo de monitoreo y se publicó el aviso preventivo en el canal comunitario.'
-          : 'Queda registrada y pendiente de verificación por el equipo de monitoreo.',
+        'Queda registrada como <b>pendiente de verificación</b> por el equipo de monitoreo antes de cualquier difusión pública.',
         '',
         '🚨 <i>Si hay peligro eléctrico o riesgo vital inmediato, llama al 911.</i>',
       ].join('\n'),
