@@ -22,6 +22,7 @@ import MiniMapa from '../components/MiniMapa.jsx';
 import { supabase } from '../lib/supabase.js';
 
 const TAMANO_PAGINA = 10;
+const MAX_EVIDENCIA_BYTES = 20 * 1024 * 1024;
 
 const FORM_INICIAL = {
   afectacion: '',
@@ -45,8 +46,10 @@ export default function PreAmenazas() {
   const { usuario } = useAuth();
   const amenazas = usePreAmenazas();
   const detalleRef = useRef(null);
+  const archivoInputRef = useRef(null);
 
   const [form, setForm] = useState(FORM_INICIAL);
+  const [archivo, setArchivo] = useState(null);
   const [guardandoForm, setGuardandoForm] = useState(false);
   const [ubicando, setUbicando] = useState(false);
   const [mostrarMapa, setMostrarMapa] = useState(false);
@@ -60,6 +63,29 @@ export default function PreAmenazas() {
   const [mensaje, setMensaje] = useState(null);
 
   const cambiar = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+
+  const limpiarArchivo = () => {
+    setArchivo(null);
+    if (archivoInputRef.current) {
+      archivoInputRef.current.value = '';
+    }
+  };
+
+  const manejarCambioArchivo = (e) => {
+    const f = e.target.files?.[0] || null;
+    if (!f) {
+      setArchivo(null);
+      return;
+    }
+    if (f.size > MAX_EVIDENCIA_BYTES) {
+      setMensaje({ tipo: 'error', texto: 'La foto o video no debe superar los 20 MB.' });
+      e.target.value = '';
+      setArchivo(null);
+      return;
+    }
+    setMensaje(null);
+    setArchivo(f);
+  };
 
   const listaFiltrada = useMemo(
     () =>
@@ -135,14 +161,32 @@ export default function PreAmenazas() {
     setMensaje(null);
     setGuardandoForm(true);
     try {
-      const { amenaza, publicadoCanal } = await crearPreAmenazaOperador(form, usuario);
+      const { amenaza, evidenciaRespaldada, publicadoCanal } = await crearPreAmenazaOperador(
+        form,
+        usuario,
+        archivo
+      );
       setForm(FORM_INICIAL);
+      limpiarArchivo();
       setSeleccionadaId(amenaza.id);
       setPaginaActual(1);
+
+      const extras = [];
+      if (archivo) {
+        extras.push(
+          evidenciaRespaldada
+            ? 'evidencia guardada en Sala de Evidencias'
+            : 'no se pudo respaldar evidencia en Telegram'
+        );
+      }
+      if (publicadoCanal) {
+        extras.push('publicada en @PAS_informativo');
+      }
+
       setMensaje({
         tipo: 'ok',
         texto: `Amenaza confirmada ${codigoPreAmenaza(amenaza)} registrada${
-          publicadoCanal ? ' y publicada en @PAS_informativo.' : '.'
+          extras.length ? ` (${extras.join(' · ')})` : '.'
         }`,
       });
     } catch (err) {
@@ -528,6 +572,36 @@ export default function PreAmenazas() {
                 />
               </div>
 
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-600">
+                  Foto o video de evidencia (opcional · máx. 20 MB)
+                </label>
+                <input
+                  ref={archivoInputRef}
+                  type="file"
+                  accept="image/*,video/*"
+                  onChange={manejarCambioArchivo}
+                  className="mt-1 block w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-700 file:mr-3 file:rounded-lg file:border-0 file:bg-pizarra file:px-3 file:py-1.5 file:text-xs file:font-bold file:text-white hover:file:opacity-90"
+                />
+                {archivo && (
+                  <div className="mt-1 flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-600">
+                    <span className="truncate">
+                      📎 {archivo.name} ({(archivo.size / (1024 * 1024)).toFixed(2)} MB)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={limpiarArchivo}
+                      className="shrink-0 font-bold text-red-600 hover:underline"
+                    >
+                      Quitar
+                    </button>
+                  </div>
+                )}
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Se guarda en Telegram y queda accesible en la Sala de Evidencias.
+                </p>
+              </div>
+
               <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-slate-700">
                 <input
                   type="checkbox"
@@ -815,7 +889,7 @@ export default function PreAmenazas() {
 
                 {(seleccionada.photo_file_id || seleccionada.video_file_id) && (
                   <p className="text-xs font-bold text-slate-600">
-                    📎 Evidencia adjunta en Telegram (
+                    📎 Evidencia respaldada en Sala de Evidencias de Telegram (
                     {seleccionada.video_file_id ? 'Video' : 'Foto'}).
                   </p>
                 )}
