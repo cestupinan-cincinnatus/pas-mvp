@@ -741,7 +741,7 @@ async function notificarSalaSituacional(alerta, d, chatId) {
   return msgRes?.result?.message_id || null;
 }
 
-// ---------- Notificación interna + publicación comunitaria de Pre-amenaza ----------
+// ---------- Notificación interna de Pre-amenaza (sin publicar al canal público) ----------
 async function notificarPreAmenaza(amenaza, d, chatId) {
   const cod = codigoAmenaza(amenaza);
   const codEsc = esc(cod);
@@ -751,7 +751,7 @@ async function notificarPreAmenaza(amenaza, d, chatId) {
   let staffMsgId = null;
   if (TELEGRAM_STAFF_CHAT_ID) {
     const staffLines = [
-      `⚠️ <b>Pre-amenaza reportada (Sala situacional) · ${codEsc}</b>`,
+      `⚠️ <b>Pre-amenaza reportada (Pendiente de verificación) · ${codEsc}</b>`,
       `• <b>Prioridad:</b> <b>${esc(String(amenaza.prioridad_sugerida || 'amarillo').toUpperCase())}</b>`,
       `• <b>Afectación / peligro:</b> <b>${esc(d.afectacion || 'No indicado')}</b>`,
       `• <b>Riesgo:</b> ${esc(riesgoLabel)}`,
@@ -773,6 +773,9 @@ async function notificarPreAmenaza(amenaza, d, chatId) {
   } else {
     console.error('Falta TELEGRAM_STAFF_CHAT_ID: no se avisó al staff de pre-amenaza');
   }
+
+  return { staffMsgId };
+}
 
   // Canal/grupo ciudadano abierto: SIN datos personales (sin cédula, teléfono, nombres ni @usuario)
   let publicMsgId = null;
