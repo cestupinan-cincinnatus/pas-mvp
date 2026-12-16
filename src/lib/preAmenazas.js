@@ -79,7 +79,7 @@ export async function cargarPreAmenazas({ incluirCerradas = true } = {}) {
   }
 }
 
-export async function crearPreAmenazaOperador(datos, usuario) {
+export async function crearPreAmenazaOperador(datos, usuario, archivo = null) {
   if (!usuario?.id) {
     throw new Error('Debes tener una sesión activa para registrar una amenaza.');
   }
@@ -155,29 +155,45 @@ export async function crearPreAmenazaOperador(datos, usuario) {
 
   if (error) throw error;
 
-  let publicadoCanal = false;
-  if (datos.publicarCanal) {
+  const { data: sessionData } = await supabase.auth.getSession();
+  const token = sessionData?.session?.access_token;
+
+  let evidenciaRespaldada = false;
+  if (archivo && token) {
     try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const token = sessionData?.session?.access_token;
-      if (token) {
-        const res = await fetch('/api/telegram/publicar-amenaza', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ id: data.id }),
-        });
-        publicadoCanal = res.ok;
-      }
+      const fd = new FormData();
+      fd.append('id', String(data.id));
+      fd.append('archivo', archivo);
+      const resEv = await fetch('/api/telegram/respaldar-amenaza', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: fd,
+      });
+      evidenciaRespaldada = resEv.ok;
+    } catch {
+      evidenciaRespaldada = false;
+    }
+  }
+
+  let publicadoCanal = false;
+  if (datos.publicarCanal && token) {
+    try {
+      const res = await fetch('/api/telegram/publicar-amenaza', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ id: data.id }),
+      });
+      publicadoCanal = res.ok;
     } catch {
       publicadoCanal = false;
     }
   }
 
   await cargarPreAmenazas({ incluirCerradas: true });
-  return { amenaza: data, publicadoCanal };
+  return { amenaza: data, evidenciaRespaldada, publicadoCanal };
 }
 
 export async function pasarPreAmenazaATriaje(id, usuario = null) {
