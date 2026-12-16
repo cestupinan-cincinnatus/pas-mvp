@@ -1,7 +1,6 @@
-// POST /api/telegram/publicar-amenaza
-// Publica una pre-amenaza en el canal/grupo comunitario abierto de Telegram SIN datos personales.
-// Variables de entorno: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY,
-// TELEGRAM_BOT_TOKEN, TELEGRAM_PUBLIC_CHANNEL_ID.
+/// POST /api/telegram/publicar-amenaza
+// Publica en el canal informativo ciudadano SOLO amenazas con estado = 'confirmada'
+// y sin datos personales (sin cédula, teléfono, nombres ni @usuario).
 import { createClient } from '@supabase/supabase-js';
 
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -19,16 +18,23 @@ const esc = (s) =>
 const codigoAmenaza = (a) => a.codigo || `AMN-${String(a.id).padStart(4, '0')}`;
 
 async function tg(method, payload) {
-  const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  const json = await res.json().catch(() => null);
-  if (!res.ok || !json?.ok) {
-    throw new Error(json?.description || `Telegram ${method} HTTP ${res.status}`);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.ok) {
+      throw new Error(json?.description || `Telegram ${method} HTTP ${res.status}`);
+    }
+    return json.result;
+  } finally {
+    clearTimeout(timer);
   }
-  return json.result;
 }
 
 export default async function handler(req, res) {
@@ -57,7 +63,6 @@ export default async function handler(req, res) {
   }
 
   try {
-    // 1) Validar sesión del operador/admin y permiso de lectura
     const usuarioClient = createClient(SUPABASE_URL, ANON_KEY, {
       global: { headers: { Authorization: `Bearer ${m[1]}` } },
       auth: { persistSession: false, autoRefreshToken: false },
@@ -82,11 +87,10 @@ export default async function handler(req, res) {
       return res.status(403).json({ error: 'Usuario sin permiso para publicar' });
     }
 
-    // 2) Consultar la pre-amenaza desde la BD
     const { data: fila, error: eFila } = await admin
       .from('pre_amenazas')
       .select(
-        'id, codigo, canton, sector, referencia, lat, lon, afectacion, nivel_riesgo, riesgo_brigadas, relato, photo_file_id, video_file_id, canal_publico_message_id'
+        'id, codigo, estado, canton, sector, referencia, lat, lon, afectacion, nivel_riesgo, riesgo_brigadas, relato, photo_file_id, video_file_id, canal_publico_message_id'
       )
       .eq('id', id)
       .maybeSingle();
@@ -94,26 +98,41 @@ export default async function handler(req, res) {
     if (eFila) throw new Error('Error consultando pre_amenazas');
     if (!fila) return res.status(404).json({ error: 'Pre-amenaza no encontrada' });
 
+    // Regla estricta: solo se difunde al canal público si ya está confirmada
+    if (fila.estado !== 'confirmada') {
+      return res.status(409).json({
+        error: 'Solo se pueden publicar en el canal informativo las amenazas confirmadas.',
+      });
+    }
+
     const cod = codigoAmenaza(fila);
+    if (fila.canal_publico_message_id) {
+      return res.status(200).json({
+        ok: true,
+        yaPublicada: true,
+        codigo: cod,
+        canal_publico_message_id: fila.canal_publico_message_id,
+      });
+    }
+
     const mapaUrl = `https://maps.google.com/?q=${fila.lat},${fila.lon}`;
     const precaucion = fila.riesgo_brigadas
       ? 'Riesgo para brigadas en campo y ciudadanos'
       : 'Riesgo vial o peatonal en la zona';
 
     const lines = [
-      `⚠️ <b>Aviso comunitario de riesgo · ${esc(cod)}</b>`,
-      `• <b>Situación reportada:</b> <b>${esc(fila.afectacion)}</b>`,
+      `⚠️ <b>Amenaza confirmada · ${esc(cod)}</b>`,
+      `• <b>Situación:</b> <b>${esc(fila.afectacion)}</b>`,
       `• <b>Sector:</b> ${esc(fila.canton)} · ${esc(fila.sector)}${fila.referencia ? ` (${esc(fila.referencia)})` : ''}`,
       `• <b>Precaución:</b> ${esc(precaucion)}`,
       fila.relato ? `• <b>Detalle:</b> ${esc(fila.relato)}` : null,
       `• <b>Ubicación:</b> <a href="${esc(mapaUrl)}">Ver en Google Maps</a>`,
       '',
-      '<i>Aviso preventivo sujeto a verificación en campo. Mantén distancia de zonas de riesgo y llama al 911 ante emergencia inmediata.</i>',
+      '<i>Información confirmada por el equipo de monitoreo. Mantén distancia de la zona y ante emergencia inmediata llama al 911.</i>',
     ]
       .filter(Boolean)
       .join('\n');
 
-    // 3) Publicar en el canal/grupo abierto ciudadano
     const msgPublico = await tg('sendMessage', {
       chat_id: PUBLIC_CHANNEL_ID,
       text: lines,
