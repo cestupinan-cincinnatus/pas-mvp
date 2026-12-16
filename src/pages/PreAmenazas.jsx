@@ -19,6 +19,7 @@ import {
 import { META_PRIORIDAD } from '../lib/prioridad.js';
 import { LogoPAS, NombrePAS } from '../components/Marca.jsx';
 import MiniMapa from '../components/MiniMapa.jsx';
+import { supabase } from '../lib/supabase.js';
 
 const TAMANO_PAGINA = 10;
 
@@ -34,7 +35,7 @@ const FORM_INICIAL = {
   contacto: '',
   telefono: '',
   relato: '',
-  publicarCanal: true,
+  publicarCanal: false,
 };
 
 const formatoHora = (iso) =>
@@ -188,10 +189,17 @@ const manejarConfirmar = async (item) => {
           },
           body: JSON.stringify({ id: item.id }),
         });
-        if (res.ok) avisoCanal = ' y publicada en @PAS_informativo';
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          avisoCanal = data?.yaPublicada
+            ? ' (ya estaba publicada en @PAS_informativo)'
+            : ' y publicada en @PAS_informativo';
+        } else {
+          avisoCanal = ` (confirmada, pero no se publicó en Telegram: ${data?.error || 'error de API'})`;
+        }
       }
     } catch {
-      /* no bloquea la confirmación si falla el envío externo */
+      avisoCanal = ' (confirmada, pero falló la conexión con el canal de Telegram)';
     }
     setMensaje({
       tipo: 'ok',
