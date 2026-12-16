@@ -170,18 +170,39 @@ export default function PreAmenazas() {
     }
   };
 
-  const manejarConfirmar = async (item) => {
-    setMensaje(null);
-    setOcupadoId(item.id);
+const manejarConfirmar = async (item) => {
+  setMensaje(null);
+  setOcupadoId(item.id);
+  try {
+    await confirmarPreAmenaza(item.id, usuario);
+    let avisoCanal = '';
     try {
-      await confirmarPreAmenaza(item.id, usuario);
-      setMensaje({ tipo: 'ok', texto: `${codigoPreAmenaza(item)} marcada como confirmada.` });
-    } catch (err) {
-      setMensaje({ tipo: 'error', texto: err?.message || 'No se pudo confirmar la pre-amenaza.' });
-    } finally {
-      setOcupadoId(null);
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData?.session?.access_token;
+      if (token) {
+        const res = await fetch('/api/telegram/publicar-amenaza', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ id: item.id }),
+        });
+        if (res.ok) avisoCanal = ' y publicada en @PAS_informativo';
+      }
+    } catch {
+      /* no bloquea la confirmación si falla el envío externo */
     }
-  };
+    setMensaje({
+      tipo: 'ok',
+      texto: `${codigoPreAmenaza(item)} marcada como confirmada${avisoCanal}.`,
+    });
+  } catch (err) {
+    setMensaje({ tipo: 'error', texto: err?.message || 'No se pudo confirmar la pre-amenaza.' });
+  } finally {
+    setOcupadoId(null);
+  }
+};
 
   const abrirModalDescarte = (item) => {
     setSeleccionadaId(item.id);
