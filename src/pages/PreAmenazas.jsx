@@ -35,7 +35,7 @@ const FORM_INICIAL = {
   contacto: '',
   telefono: '',
   relato: '',
-  publicarCanal: false,
+  publicarCanal: true,
 };
 
 const formatoHora = (iso) =>
@@ -141,14 +141,14 @@ export default function PreAmenazas() {
       setPaginaActual(1);
       setMensaje({
         tipo: 'ok',
-        texto: `Pre-amenaza ${codigoPreAmenaza(amenaza)} registrada${
-          publicadoCanal ? ' y publicada en el canal comunitario.' : '.'
+        texto: `Amenaza confirmada ${codigoPreAmenaza(amenaza)} registrada${
+          publicadoCanal ? ' y publicada en @PAS_informativo.' : '.'
         }`,
       });
     } catch (err) {
       setMensaje({
         tipo: 'error',
-        texto: err?.message || 'No se pudo registrar la pre-amenaza.',
+        texto: err?.message || 'No se pudo registrar la amenaza.',
       });
     } finally {
       setGuardandoForm(false);
@@ -171,46 +171,46 @@ export default function PreAmenazas() {
     }
   };
 
-const manejarConfirmar = async (item) => {
-  setMensaje(null);
-  setOcupadoId(item.id);
-  try {
-    await confirmarPreAmenaza(item.id, usuario);
-    let avisoCanal = '';
+  const manejarConfirmar = async (item) => {
+    setMensaje(null);
+    setOcupadoId(item.id);
     try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const token = sessionData?.session?.access_token;
-      if (token) {
-        const res = await fetch('/api/telegram/publicar-amenaza', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ id: item.id }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (res.ok) {
-          avisoCanal = data?.yaPublicada
-            ? ' (ya estaba publicada en @PAS_informativo)'
-            : ' y publicada en @PAS_informativo';
-        } else {
-          avisoCanal = ` (confirmada, pero no se publicó en Telegram: ${data?.error || 'error de API'})`;
+      await confirmarPreAmenaza(item.id, usuario);
+      let avisoCanal = '';
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const token = sessionData?.session?.access_token;
+        if (token) {
+          const res = await fetch('/api/telegram/publicar-amenaza', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ id: item.id }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok) {
+            avisoCanal = data?.yaPublicada
+              ? ' (ya estaba publicada en @PAS_informativo)'
+              : ' y publicada en @PAS_informativo';
+          } else {
+            avisoCanal = ` (confirmada, pero no se publicó en Telegram: ${data?.error || 'error de API'})`;
+          }
         }
+      } catch {
+        avisoCanal = ' (confirmada, pero falló la conexión con el canal de Telegram)';
       }
-    } catch {
-      avisoCanal = ' (confirmada, pero falló la conexión con el canal de Telegram)';
+      setMensaje({
+        tipo: 'ok',
+        texto: `${codigoPreAmenaza(item)} marcada como confirmada${avisoCanal}.`,
+      });
+    } catch (err) {
+      setMensaje({ tipo: 'error', texto: err?.message || 'No se pudo confirmar la pre-amenaza.' });
+    } finally {
+      setOcupadoId(null);
     }
-    setMensaje({
-      tipo: 'ok',
-      texto: `${codigoPreAmenaza(item)} marcada como confirmada${avisoCanal}.`,
-    });
-  } catch (err) {
-    setMensaje({ tipo: 'error', texto: err?.message || 'No se pudo confirmar la pre-amenaza.' });
-  } finally {
-    setOcupadoId(null);
-  }
-};
+  };
 
   const abrirModalDescarte = (item) => {
     setSeleccionadaId(item.id);
@@ -348,13 +348,13 @@ const manejarConfirmar = async (item) => {
         )}
 
         <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
-          {/* Formulario de registro de pre-amenaza por operador */}
+          {/* Formulario de registro de amenaza confirmada por operador */}
           <section className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200 sm:p-5 lg:col-span-5">
             <h1 className="text-lg font-black text-pizarra sm:text-xl">
-              Registrar pre-amenaza (Operador)
+              Registrar amenaza confirmada (Operador)
             </h1>
             <p className="mt-1 text-xs leading-relaxed text-slate-600">
-              Peligros externos en vía o entorno (postes, cables, transformadores, huecos) que amenazan a ciudadanos o brigadas en campo.
+              Peligros externos en vía o entorno (postes, cables, transformadores, huecos) verificados por personal autorizado. Los reportes ciudadanos llegan desde el bot como pre-amenazas para revisión.
             </p>
 
             <form onSubmit={manejarCrearOperador} className="mt-4 space-y-3">
@@ -535,7 +535,7 @@ const manejarConfirmar = async (item) => {
                   onChange={(e) => cambiar('publicarCanal', e.target.checked)}
                   className="rounded"
                 />
-                Publicar aviso preventivo en canal comunitario de Telegram (sin datos privados)
+                Publicar amenaza confirmada en @PAS_informativo (sin datos privados)
               </label>
 
               <button
@@ -543,7 +543,7 @@ const manejarConfirmar = async (item) => {
                 disabled={guardandoForm}
                 className="btn-primario w-full !min-h-[42px] !text-sm"
               >
-                {guardandoForm ? 'Guardando…' : 'Registrar pre-amenaza'}
+                {guardandoForm ? 'Guardando…' : 'Registrar amenaza confirmada'}
               </button>
             </form>
           </section>
@@ -553,10 +553,10 @@ const manejarConfirmar = async (item) => {
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
               <div>
                 <h2 className="text-base font-black text-pizarra sm:text-lg">
-                  Bandeja de pre-amenazas ({listaFiltrada.length})
+                  Bandeja de pre-amenazas y amenazas ({listaFiltrada.length})
                 </h2>
                 <p className="text-xs text-slate-600">
-                  Ingresos desde el bot ciudadano y registro manual de operadores.
+                  Pre-amenazas del bot ciudadano por verificar y amenazas confirmadas.
                 </p>
               </div>
               <div className="flex flex-wrap gap-1">
@@ -569,6 +569,10 @@ const manejarConfirmar = async (item) => {
                   [
                     'en_triaje',
                     `En verificación (${amenazas.filter((x) => x.estado === 'en_triaje').length})`,
+                  ],
+                  [
+                    'confirmada',
+                    `Confirmadas (${amenazas.filter((x) => x.estado === 'confirmada').length})`,
                   ],
                   [
                     'descartada',
@@ -593,7 +597,7 @@ const manejarConfirmar = async (item) => {
 
             {listaFiltrada.length === 0 ? (
               <div className="rounded-2xl bg-white p-8 text-center text-sm text-slate-500 shadow-sm ring-1 ring-slate-200">
-                No hay pre-amenazas en este filtro.
+                No hay registros en este filtro.
               </div>
             ) : (
               <div className="space-y-2.5">
