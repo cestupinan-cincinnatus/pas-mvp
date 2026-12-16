@@ -81,7 +81,7 @@ export async function cargarPreAmenazas({ incluirCerradas = true } = {}) {
 
 export async function crearPreAmenazaOperador(datos, usuario) {
   if (!usuario?.id) {
-    throw new Error('Debes tener una sesión activa para registrar una pre-amenaza.');
+    throw new Error('Debes tener una sesión activa para registrar una amenaza.');
   }
 
   const afectacion = String(datos.afectacion || '').trim().slice(0, 180);
@@ -124,6 +124,7 @@ export async function crearPreAmenazaOperador(datos, usuario) {
         ? 'amarillo'
         : 'verde';
 
+  const ahoraIso = new Date().toISOString();
   const fila = {
     origen: 'operador_web',
     canton,
@@ -140,7 +141,9 @@ export async function crearPreAmenazaOperador(datos, usuario) {
     telefono: telLimpio || null,
     relato: relatoLimpio,
     prioridad_sugerida: prioridad,
-    estado: 'pendiente_revision',
+    estado: 'confirmada',
+    revisado_por: usuario.id,
+    revisado_en: ahoraIso,
     creado_por: usuario.id,
   };
 
