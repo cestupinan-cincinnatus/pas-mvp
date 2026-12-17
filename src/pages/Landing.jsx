@@ -13,6 +13,7 @@ import {
   TIPOS_FIJOS,
   TIPOS_TEMPORALES,
   usePuntosSeguros,
+  resumenVigenciaPunto,
 } from '../lib/puntosSeguros.js';
 import { useAuth } from '../lib/auth.js';
 
@@ -159,12 +160,14 @@ function iconoPunto(tipo, seleccionado) {
 function popupPunto(p) {
   const tipoLabel = ETIQUETA_TIPO_PUNTO[p.tipo] || 'Punto registrado';
   const badgeColor = esPuntoTemporal(p.tipo) ? '#059669' : '#0284C7';
+  const { etiqueta, valor, observacion } = resumenVigenciaPunto(p);
   return `
     <div style="font-family:inherit;line-height:1.45;min-width:180px">
       <div style="font-size:11px;font-weight:800;color:${badgeColor};text-transform:uppercase">${esc(tipoLabel)}</div>
       <b style="font-size:14px">${esc(p.nombre)}</b><br/>
       ${p.canton || p.sector ? `${esc(p.canton || '')}${p.canton && p.sector ? ' · ' : ''}${esc(p.sector || '')}<br/>` : ''}
-      ${p.horario ? `Horario: <b>${esc(p.horario)}</b><br/>` : ''}
+      ${valor ? `${esc(etiqueta)}: <b>${esc(valor)}</b><br/>` : ''}
+      ${observacion ? `Observación: <b>${esc(observacion)}</b><br/>` : ''}
       ${p.capacidad != null ? `Capacidad aprox.: <b>${esc(p.capacidad)}</b> personas<br/>` : ''}
       ${p.organizacion ? `Entidad: ${esc(p.organizacion)}<br/>` : ''}
       ${p.contacto ? `Contacto: ${esc(p.contacto)}` : ''}
@@ -743,7 +746,16 @@ export default function Landing() {
                         {p.canton} · {p.sector}
                       </p>
                       <div className="mt-3 space-y-1 text-xs text-slate-400">
-                        {p.horario && <div><b className="text-slate-200">Horario:</b> {p.horario}</div>}
+                        {infoTiempo.valor && (
+                          <div>
+                            <b className="text-slate-200">{infoTiempo.etiqueta}:</b> {infoTiempo.valor}
+                          </div>
+                        )}
+                        {infoTiempo.observacion && (
+                          <div>
+                            <b className="text-slate-200">Observación:</b> {infoTiempo.observacion}
+                          </div>
+                        )}
                         {p.capacidad != null && <div><b className="text-slate-200">Capacidad aprox.:</b> {p.capacidad} personas</div>}
                         {p.organizacion && <div><b className="text-slate-200">Organiza:</b> {p.organizacion}</div>}
                         {p.contacto && <div><b className="text-slate-200">Contacto:</b> {p.contacto}</div>}

@@ -30,10 +30,23 @@ function maximosPorCelda(wrf) {
 }
 
 function iconoPunto(tipo) {
-  const simbolo = tipo === 'acopio' ? '📦' : tipo === 'ambos' ? '🏠' : '⌂';
+  const esTemp = esPuntoTemporal(tipo);
+  const simbolo =
+    tipo === 'entrega_insumos'
+      ? '🩺'
+      : tipo === 'brigada_medica'
+        ? '✚'
+        : tipo === 'acopio'
+          ? '📦'
+          : tipo === 'ambos'
+            ? '🏠'
+            : '⌂';
+  const estilo = esTemp
+    ? 'background:#059669;color:#fff;border-radius:9999px;width:28px;height:28px;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:900;box-shadow:0 2px 8px rgba(0,0,0,.45)'
+    : 'background:#0284C7;color:#fff;border-radius:8px;width:28px;height:28px;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:900;box-shadow:0 2px 8px rgba(0,0,0,.45)';
   return L.divIcon({
     className: '',
-    html: `<div class="pas-albergue">${simbolo}</div>`,
+    html: `<div style="${estilo}">${simbolo}</div>`,
     iconSize: [28, 28],
     iconAnchor: [14, 14],
   });
@@ -41,14 +54,17 @@ function iconoPunto(tipo) {
 
 function popupPunto(p) {
   const tipoLabel = ETIQUETA_TIPO_PUNTO[p.tipo] || 'Albergue / punto seguro';
+  const badgeColor = esPuntoTemporal(p.tipo) ? '#059669' : '#0284C7';
+  const { etiqueta, valor, observacion } = resumenVigenciaPunto(p);
   return `
     <div style="font-family:inherit;line-height:1.4">
-      <div style="font-size:11px;font-weight:800;color:#0284C7;text-transform:uppercase">${esc(tipoLabel)}</div>
+      <div style="font-size:11px;font-weight:800;color:${badgeColor};text-transform:uppercase">${esc(tipoLabel)}</div>
       <b>${esc(p.nombre)}</b><br/>
       ${p.canton || p.sector ? `${esc(p.canton || '')}${p.canton && p.sector ? ' · ' : ''}${esc(p.sector || '')}<br/>` : ''}
+      ${valor ? `${esc(etiqueta)}: <b>${esc(valor)}</b><br/>` : ''}
+      ${observacion ? `Observación: <b>${esc(observacion)}</b><br/>` : ''}
       ${p.capacidad != null ? `Capacidad aprox.: <b>${esc(p.capacidad)}</b> personas<br/>` : ''}
-      ${p.organizacion ? `Entidad: ${esc(p.organizacion)}<br/>` : ''}
-      ${p.horario ? `Horario: ${esc(p.horario)}` : ''}
+      ${p.organizacion ? `Entidad: ${esc(p.organizacion)}` : ''}
     </div>`;
 }
 
