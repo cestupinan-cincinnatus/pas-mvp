@@ -13,7 +13,7 @@ import {
   TIPOS_FIJOS,
   TIPOS_TEMPORALES,
   usePuntosSeguros,
-  resumenVigenciaPunto
+  resumenVigenciaPunto,
 } from '../lib/puntosSeguros.js';
 import { useAuth } from '../lib/auth.js';
 
@@ -721,6 +721,7 @@ export default function Landing() {
                 {puntosBD.map((p) => {
                   const esTemp = esPuntoTemporal(p.tipo);
                   const activa = p.id === puntoSeleccionadoId;
+                  const infoTiempo = resumenVigenciaPunto(p);
                   return (
                     <article
                       key={p.id}
