@@ -1,6 +1,6 @@
 /// POST /api/telegram/publicar-amenaza
-// Publica en el canal informativo ciudadano SOLO amenazas con estado = 'confirmada'
-// y sin datos personales (sin cédula, teléfono, nombres ni @usuario).
+// Publica amenazas con estado = 'confirmada' o actualiza/avisa estado = 'resuelta'
+// en el canal informativo ciudadano sin datos personales (sin cédula, teléfono, nombres ni @usuario).
 import { createClient } from '@supabase/supabase-js';
 
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -16,6 +16,12 @@ const esc = (s) =>
     .replace(/>/g, '&gt;');
 
 const codigoAmenaza = (a) => a.codigo || `AMN-${String(a.id).padStart(4, '0')}`;
+
+function esMensajeInexistente(errorMsg = '') {
+  return /message to edit not found|message not found|message_id_invalid/i.test(
+    String(errorMsg)
+  );
+}
 
 async function tg(method, payload) {
   const controller = new AbortController();
@@ -35,6 +41,19 @@ async function tg(method, payload) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+function armarTextoResuelta(fila, cod, motivo) {
+  const mapaUrl = `https://maps.google.com/?q=${fila.lat},${fila.lon}`;
+  return [
+    `✅ <b>Amenaza controlada · ${esc(cod)}</b>`,
+    `• <b>Situación:</b> ${esc(fila.afectacion)}`,
+    `• <b>Sector:</b> ${esc(fila.canton)} · ${esc(fila.sector)}${fila.referencia ? ` (${esc(fila.referencia)})` : ''}`,
+    `• <b>Resolución:</b> <b>${esc(motivo)}</b>`,
+    `• <b>Ubicación:</b> <a href="${esc(mapaUrl)}">Ver en Google Maps</a>`,
+    '',
+    '<i>Situación reportada como controlada/resuelta por el equipo de monitoreo. Mantén precaución al transitar.</i>',
+  ].join('\n');
 }
 
 export default async function handler(req, res) {
@@ -61,6 +80,8 @@ export default async function handler(req, res) {
   if (!Number.isSafeInteger(id) || id < 1) {
     return res.status(400).json({ error: 'id inválido' });
   }
+
+  const accionSolicitada = body?.accion === 'resuelta' ? 'resuelta' : 'publicar';
 
   try {
     const usuarioClient = createClient(SUPABASE_URL, ANON_KEY, {
@@ -90,13 +111,76 @@ export default async function handler(req, res) {
     const { data: fila, error: eFila } = await admin
       .from('pre_amenazas')
       .select(
-        'id, codigo, estado, canton, sector, referencia, lat, lon, afectacion, nivel_riesgo, riesgo_brigadas, relato, photo_file_id, video_file_id, canal_publico_message_id'
+        'id, codigo, estado, canton, sector, referencia, lat, lon, afectacion, nivel_riesgo, riesgo_brigadas, relato, motivo_resolucion, photo_file_id, video_file_id, canal_publico_message_id'
       )
       .eq('id', id)
       .maybeSingle();
 
     if (eFila) throw new Error('Error consultando pre_amenazas');
     if (!fila) return res.status(404).json({ error: 'Pre-amenaza no encontrada' });
+
+    const cod = codigoAmenaza(fila);
+
+    if (accionSolicitada === 'resuelta' || fila.estado === 'resuelta') {
+      if (fila.estado !== 'resuelta') {
+        return res.status(409).json({
+          error: 'Solo se puede notificar resolución para amenazas en estado resuelta.',
+        });
+      }
+
+      const motivo = String(body?.motivo_resolucion || fila.motivo_resolucion || '').trim();
+      if (motivo.length < 3) {
+        return res.status(400).json({ error: 'Falta un motivo de resolución válido.' });
+      }
+
+      const textoResuelta = armarTextoResuelta(fila, cod, motivo);
+      const msgExistente = fila.canal_publico_message_id || body?.canal_publico_message_id || null;
+
+      if (msgExistente) {
+        try {
+          await tg('editMessageText', {
+            chat_id: PUBLIC_CHANNEL_ID,
+            message_id: Number(msgExistente),
+            text: textoResuelta,
+            parse_mode: 'HTML',
+            disable_web_page_preview: true,
+          });
+
+          return res.status(200).json({
+            ok: true,
+            accion: 'resuelta',
+            codigo: cod,
+            canal_publico_message_id: Number(msgExistente),
+          });
+        } catch (errEdit) {
+          if (!esMensajeInexistente(errEdit?.message)) {
+            throw errEdit;
+          }
+        }
+      }
+
+      const msgNuevo = await tg('sendMessage', {
+        chat_id: PUBLIC_CHANNEL_ID,
+        text: textoResuelta,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+      });
+
+      const nuevoId = msgNuevo?.message_id || null;
+      if (nuevoId) {
+        await admin
+          .from('pre_amenazas')
+          .update({ canal_publico_message_id: nuevoId })
+          .eq('id', fila.id);
+      }
+
+      return res.status(200).json({
+        ok: true,
+        accion: 'resuelta',
+        codigo: cod,
+        canal_publico_message_id: nuevoId,
+      });
+    }
 
     // Regla estricta: solo se difunde al canal público si ya está confirmada
     if (fila.estado !== 'confirmada') {
@@ -105,7 +189,6 @@ export default async function handler(req, res) {
       });
     }
 
-    const cod = codigoAmenaza(fila);
     if (fila.canal_publico_message_id) {
       return res.status(200).json({
         ok: true,
