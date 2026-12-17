@@ -182,3 +182,115 @@ export async function registrarAyuda(reporte, d) {
   await refrescarReporte(reporte.id);
   return { ok: true };
 }
+
+function armarResumenDetalle(items) {
+  return items
+    .map((i) => {
+      const uni = UNIDADES[i.unidad] || i.unidad;
+      const pres = i.presentacion ? ` (${i.presentacion})` : '';
+      return `${fmtCantidadSimple(i.cantidad)} ${uni} de ${i.producto}${pres}`;
+    })
+    .join(', ')
+    .slice(0, 500);
+}
+
+function fmtCantidadSimple(n) {
+  const num = Number(n);
+  return Number.isInteger(num) ? String(num) : String(num).replace('.', ',');
+}
+
+/**
+ * Actualiza una entrega existente y reemplaza sus ítems en ayuda_items.
+ * d = { entidadId, entregadoEn, beneficiarios, observaciones, items }
+ */
+export async function actualizarAyuda(ayudaId, reporteId, d) {
+  if (!ayudaId) return { ok: false, error: 'Entrega inválida.' };
+
+  const obs = String(d.observaciones || '').trim();
+  const benef = d.beneficiarios === '' || d.beneficiarios == null ? null : Number(d.beneficiarios);
+
+  if (!d.entidadId) return { ok: false, error: 'Elige quién prestó la ayuda.' };
+  const n = normalizarItems(d.items);
+  if (n.error) return { ok: false, error: n.error };
+  if (benef !== null && (!Number.isInteger(benef) || benef < 0)) {
+    return { ok: false, error: 'Los beneficiarios deben ser un número entero.' };
+  }
+  if (obs.length > 500) {
+    return { ok: false, error: 'Las observaciones admiten hasta 500 caracteres.' };
+  }
+  if (sinRed()) return { ok: false, error: MSG_SIN_RED };
+
+  let entregadoEn = undefined;
+  if (d.entregadoEn) {
+    const t = new Date(d.entregadoEn);
+    if (!Number.isNaN(t.getTime())) entregadoEn = t.toISOString();
+  }
+
+  const detalle = armarResumenDetalle(n.items) || 'Entrega actualizada';
+  const tipoAyudaPrincipal = n.items[0]?.categoria || null;
+
+  const cambios = {
+    entidad_id: Number(d.entidadId),
+    tipo_ayuda: tipoAyudaPrincipal,
+    detalle,
+    beneficiarios: benef,
+    observaciones: obs || null,
+  };
+  if (entregadoEn) cambios.entregado_en = entregadoEn;
+
+  const { error: errCab, status: stCab } = await supabase
+    .from('ayudas')
+    .update(cambios)
+    .eq('id', ayudaId);
+
+  if (errCab) return { ok: false, error: mensajeError(errCab, stCab) };
+
+  const { error: errDel, status: stDel } = await supabase
+    .from('ayuda_items')
+    .delete()
+    .eq('ayuda_id', ayudaId);
+
+  if (errDel) return { ok: false, error: mensajeError(errDel, stDel) };
+
+  const filasItems = n.items.map((it) => ({
+    ayuda_id: ayudaId,
+    categoria: it.categoria,
+    producto: it.producto,
+    cantidad: it.cantidad,
+    unidad: it.unidad,
+    presentacion: it.presentacion,
+  }));
+
+  const { error: errIns, status: stIns } = await supabase
+    .from('ayuda_items')
+    .insert(filasItems);
+
+  if (errIns) return { ok: false, error: mensajeError(errIns, stIns) };
+
+  if (reporteId) {
+    await refrescarReporte(reporteId);
+  }
+  return { ok: true };
+}
+
+/** Elimina una entrega (y sus ítems por ON DELETE CASCADE). */
+export async function eliminarAyuda(ayudaId, reporteId) {
+  if (!ayudaId) return { ok: false, error: 'Entrega inválida.' };
+  if (sinRed()) return { ok: false, error: MSG_SIN_RED };
+
+  const { data, error, status } = await supabase
+    .from('ayudas')
+    .delete()
+    .eq('id', ayudaId)
+    .select('id');
+
+  if (error) return { ok: false, error: mensajeError(error, status) };
+  if (!data || data.length === 0) {
+    return { ok: false, error: 'No se eliminó la entrega (revisa permisos o el registro ya no existe).' };
+  }
+
+  if (reporteId) {
+    await refrescarReporte(reporteId);
+  }
+  return { ok: true };
+}

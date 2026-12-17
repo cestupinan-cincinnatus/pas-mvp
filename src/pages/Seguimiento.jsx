@@ -12,12 +12,22 @@ import {
   useEstadoReportes,
   useReportes,
 } from '../lib/reportes.js';
-import { SUGERENCIAS, TIPOS_AYUDA, UNIDADES, listarAyudas, registrarAyuda } from '../lib/ayudas.js';
+import {
+  actualizarAyuda,
+  eliminarAyuda,
+  listarAyudas,
+  registrarAyuda,
+  SUGERENCIAS,
+  TIPOS_AYUDA,
+  UNIDADES,
+} from '../lib/ayudas.js';
 import { TIPOS_ENTIDAD, listarEntidades } from '../lib/entidades.js';
 
 const aInputLocal = (d) => {
+  const fecha = d instanceof Date ? d : new Date(d);
+  if (Number.isNaN(fecha.getTime())) return '';
   const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  return `${fecha.getFullYear()}-${p(fecha.getMonth() + 1)}-${p(fecha.getDate())}T${p(fecha.getHours())}:${p(fecha.getMinutes())}`;
 };
 
 const formatoFecha = (iso) =>
@@ -66,7 +76,9 @@ export default function Seguimiento() {
   const [ok, setOk] = useState('');
   const [f, setF] = useState(FORM_VACIO);
   const [filas, setFilas] = useState(() => [filaVacia()]);
+  const [editandoAyudaId, setEditandoAyudaId] = useState(null);
   const [guardando, setGuardando] = useState(false);
+  const [eliminandoId, setEliminandoId] = useState(null);
 
   const idReporte = reporte?.id;
   const sinSincronizar = Boolean(reporte?.pendienteCreacion);
@@ -98,7 +110,6 @@ export default function Seguimiento() {
     setFilas((p) => (p.length > 1 ? p.filter((x) => x.key !== key) : [filaVacia()]));
   const agregarFila = (extra = {}) =>
     setFilas((p) => {
-      // si la última fila está en blanco, se reutiliza
       const ult = p[p.length - 1];
       if (ult && !ult.producto && !ult.cantidad) {
         return [...p.slice(0, -1), { ...ult, ...extra }];
@@ -106,29 +117,93 @@ export default function Seguimiento() {
       return [...p, filaVacia(extra)];
     });
 
+  const cancelarEdicion = () => {
+    setEditandoAyudaId(null);
+    setF((prev) => ({ ...FORM_VACIO(), entidadId: prev.entidadId }));
+    setFilas([filaVacia()]);
+  };
+
+  const iniciarEdicionAyuda = (ayuda) => {
+    setError('');
+    setOk('');
+    setEditandoAyudaId(ayuda.id);
+    setF({
+      beneficiarios: ayuda.beneficiarios != null ? String(ayuda.beneficiarios) : '',
+      entidadId: ayuda.entidadId ? String(ayuda.entidadId) : '',
+      observaciones: ayuda.observaciones || '',
+      entregadoEn: ayuda.entregadoEn ? aInputLocal(ayuda.entregadoEn) : aInputLocal(new Date()),
+    });
+    if (ayuda.items?.length) {
+      setFilas(
+        ayuda.items.map((i) =>
+          filaVacia({
+            categoria: i.categoria || 'alimentos',
+            producto: i.producto || '',
+            cantidad: i.cantidad != null ? String(i.cantidad) : '',
+            unidad: i.unidad || 'unidad',
+            presentacion: i.presentacion || '',
+          })
+        )
+      );
+    } else {
+      setFilas([filaVacia({ producto: ayuda.detalle || '' })]);
+    }
+    window.scrollTo({ top: 180, behavior: 'smooth' });
+  };
+
+  const manejarEliminarAyuda = async (ayuda) => {
+    if (eliminandoId || !reporte) return;
+    if (
+      !window.confirm(
+        `¿Eliminar la entrega de ${ayuda.entidad} (${formatoFecha(ayuda.entregadoEn)})? Esta acción no se puede deshacer.`
+      )
+    ) {
+      return;
+    }
+    setEliminandoId(ayuda.id);
+    setError('');
+    setOk('');
+    const r = await eliminarAyuda(ayuda.id, reporte.id);
+    setEliminandoId(null);
+    if (!r.ok) {
+      setError(r.error);
+      return;
+    }
+    if (editandoAyudaId === ayuda.id) cancelarEdicion();
+    setOk('Entrega eliminada.');
+    cargar();
+  };
+
   const guardar = async (e) => {
     e.preventDefault();
     if (guardando || !reporte) return;
     setGuardando(true);
     setError('');
     setOk('');
-    const r = await registrarAyuda(reporte, {
+
+    const payload = {
       ...f,
       entidadId: f.entidadId ? Number(f.entidadId) : null,
       items: filas,
-    });
+    };
+
+    const r = editandoAyudaId
+      ? await actualizarAyuda(editandoAyudaId, reporte.id, payload)
+      : await registrarAyuda(reporte, payload);
+
     setGuardando(false);
     if (!r.ok) {
       setError(r.error);
       return;
     }
-    setOk('Entrega registrada.');
+    const eraEdicion = Boolean(editandoAyudaId);
+    setOk(eraEdicion ? 'Entrega actualizada.' : 'Entrega registrada.');
+    setEditandoAyudaId(null);
     setF({ ...FORM_VACIO(), entidadId: f.entidadId });
     setFilas([filaVacia()]);
     cargar();
   };
 
-  // Total acumulado del caso: suma por producto + unidad
   const totales = useMemo(() => {
     const m = new Map();
     for (const a of ayudas) {
@@ -215,7 +290,6 @@ export default function Seguimiento() {
           </div>
         )}
 
-        {/* Resumen del triaje (compacto, ancho completo) */}
         <section
           className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200"
           style={{ borderLeft: `6px solid ${meta.color}` }}
@@ -255,13 +329,24 @@ export default function Seguimiento() {
         </section>
 
         <div className="grid gap-4 lg:grid-cols-5">
-          {/* Formulario (primero en móvil) */}
           <div className="lg:col-span-3">
             {puedeRegistrar ? (
               <form onSubmit={guardar} className="space-y-4 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
-                <h2 className="text-lg font-black">Registrar entrega</h2>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-lg font-black">
+                    {editandoAyudaId ? `Editar entrega #${editandoAyudaId}` : 'Registrar entrega'}
+                  </h2>
+                  {editandoAyudaId && (
+                    <button
+                      type="button"
+                      onClick={cancelarEdicion}
+                      className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-200"
+                    >
+                      Cancelar edición
+                    </button>
+                  )}
+                </div>
 
-                {/* 1. Datos de la entrega */}
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
                     <div className="flex items-center justify-between gap-2">
@@ -307,7 +392,6 @@ export default function Seguimiento() {
                   </p>
                 )}
 
-                {/* 2. Productos: una línea por producto, como una factura sin precios */}
                 <fieldset className="space-y-3">
                   <legend className="etiqueta">Qué se entregó y cuánto *</legend>
 
@@ -430,7 +514,6 @@ export default function Seguimiento() {
                   </p>
                 </fieldset>
 
-                {/* 3. Cierre del formulario */}
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div>
                     <label htmlFor="sg-benef" className="etiqueta">Personas beneficiadas</label>
@@ -457,7 +540,11 @@ export default function Seguimiento() {
                 </div>
 
                 <button type="submit" disabled={guardando} className="btn-primario w-full disabled:opacity-50">
-                  {guardando ? 'Guardando…' : 'Registrar entrega'}
+                  {guardando
+                    ? 'Guardando…'
+                    : editandoAyudaId
+                      ? 'Guardar cambios de entrega'
+                      : 'Registrar entrega'}
                 </button>
                 <p className="text-xs text-slate-500">
                   La primera entrega pasa el caso a «En atención». Para cerrarlo se pide un motivo desde la lista de
@@ -473,7 +560,6 @@ export default function Seguimiento() {
             )}
           </div>
 
-          {/* Historial y totales */}
           <div className="space-y-4 lg:col-span-2">
             <section className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
               <h2 className="text-lg font-black">Total entregado en este caso</h2>
@@ -503,40 +589,74 @@ export default function Seguimiento() {
                 <p className="mt-2 text-sm text-slate-600">Aún no hay entregas registradas para este caso.</p>
               ) : (
                 <ul className="mt-3 space-y-2.5">
-                  {ayudas.map((a) => (
-                    <li key={a.id} className="rounded-xl border border-slate-200 p-3 text-sm">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-extrabold">{a.entidad}
-                          {a.entidadTipo ? <span className="font-semibold text-slate-500"> ({TIPOS_ENTIDAD[a.entidadTipo] || a.entidadTipo})</span> : null}
-                        </span>
-                        <span className="text-xs text-slate-500">{formatoFecha(a.entregadoEn)}</span>
-                      </div>
-                      {a.items?.length ? (
-                        <ul className="mt-2 space-y-1">
-                          {a.items.map((i) => (
-                            <li key={i.id} className="flex items-baseline justify-between gap-3">
-                              <span>
-                                {i.producto}
-                                {i.presentacion ? <span className="text-slate-500"> · {i.presentacion}</span> : null}
+                  {ayudas.map((a) => {
+                    const ocupada = eliminandoId === a.id || guardando;
+                    return (
+                      <li key={a.id} className="rounded-xl border border-slate-200 p-3 text-sm">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-extrabold">
+                            {a.entidad}
+                            {a.entidadTipo ? (
+                              <span className="font-semibold text-slate-500">
+                                {' '}
+                                ({TIPOS_ENTIDAD[a.entidadTipo] || a.entidadTipo})
                               </span>
-                              <span className="whitespace-nowrap font-bold">
-                                {fmtNum(i.cantidad)} <span className="font-semibold text-slate-500">{UNIDADES[i.unidad] || i.unidad}</span>
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <p className="mt-1.5 font-semibold">{a.detalle}</p>
-                      )}
-                      {(a.beneficiarios != null || a.observaciones) && (
-                        <p className="mt-2 border-t border-slate-100 pt-1.5 text-xs text-slate-600">
-                          {a.beneficiarios != null ? `${a.beneficiarios} beneficiarios` : ''}
-                          {a.beneficiarios != null && a.observaciones ? ' · ' : ''}
-                          {a.observaciones ? <i>{a.observaciones}</i> : null}
-                        </p>
-                      )}
-                    </li>
-                  ))}
+                            ) : null}
+                          </span>
+                          <span className="text-xs text-slate-500">{formatoFecha(a.entregadoEn)}</span>
+                        </div>
+                        {a.items?.length ? (
+                          <ul className="mt-2 space-y-1">
+                            {a.items.map((i) => (
+                              <li key={i.id} className="flex items-baseline justify-between gap-3">
+                                <span>
+                                  {i.producto}
+                                  {i.presentacion ? (
+                                    <span className="text-slate-500"> · {i.presentacion}</span>
+                                  ) : null}
+                                </span>
+                                <span className="whitespace-nowrap font-bold">
+                                  {fmtNum(i.cantidad)}{' '}
+                                  <span className="font-semibold text-slate-500">
+                                    {UNIDADES[i.unidad] || i.unidad}
+                                  </span>
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="mt-1.5 font-semibold">{a.detalle}</p>
+                        )}
+                        {(a.beneficiarios != null || a.observaciones) && (
+                          <p className="mt-2 border-t border-slate-100 pt-1.5 text-xs text-slate-600">
+                            {a.beneficiarios != null ? `${a.beneficiarios} beneficiarios` : ''}
+                            {a.beneficiarios != null && a.observaciones ? ' · ' : ''}
+                            {a.observaciones ? <i>{a.observaciones}</i> : null}
+                          </p>
+                        )}
+                        {puedeRegistrar && (
+                          <div className="mt-2.5 flex justify-end gap-2 border-t border-slate-100 pt-2">
+                            <button
+                              type="button"
+                              disabled={ocupada}
+                              onClick={() => iniciarEdicionAyuda(a)}
+                              className="rounded-lg bg-sky-50 px-2.5 py-1 text-xs font-extrabold text-sky-800 hover:bg-sky-100 disabled:opacity-50"
+                            >
+                              ✎ Editar
+                            </button>
+                            <button
+                              type="button"
+                              disabled={ocupada}
+                              onClick={() => manejarEliminarAyuda(a)}
+                              className="rounded-lg bg-red-50 px-2.5 py-1 text-xs font-extrabold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                            >
+                              {eliminandoId === a.id ? 'Eliminando…' : '🗑 Eliminar'}
+                            </button>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </section>
