@@ -11,8 +11,10 @@ import {
   eliminarPreAmenaza,
   ETIQUETA_ESTADO_PRE_AMENAZA,
   ETIQUETA_NIVEL_RIESGO,
+  MOTIVOS_RESOLUCION_AMENAZA,
   pasarPreAmenazaATriaje,
   puedeRevertirPreAmenaza,
+  resolverPreAmenaza,
   revertirPreAmenazaAPendiente,
   usePreAmenazas,
 } from '../lib/preAmenazas.js';
@@ -59,6 +61,9 @@ export default function PreAmenazas() {
   const [seleccionadaId, setSeleccionadaId] = useState(null);
   const [casoADescartar, setCasoADescartar] = useState(null);
   const [motivoDescarte, setMotivoDescarte] = useState('');
+  const [casoAResolver, setCasoAResolver] = useState(null);
+  const [motivoResolucion, setMotivoResolucion] = useState('');
+  const [avisarCanalResolucion, setAvisarCanalResolucion] = useState(true);
   const [ocupadoId, setOcupadoId] = useState(null);
   const [mensaje, setMensaje] = useState(null);
 
@@ -256,6 +261,48 @@ export default function PreAmenazas() {
     }
   };
 
+  const abrirModalResolucion = (item) => {
+    setSeleccionadaId(item.id);
+    setCasoAResolver(item);
+    setMotivoResolucion('');
+    setAvisarCanalResolucion(true);
+    setMensaje(null);
+  };
+
+  const manejarConfirmarResolucion = async (e) => {
+    e.preventDefault();
+    if (!casoAResolver) return;
+    setMensaje(null);
+    setOcupadoId(casoAResolver.id);
+    try {
+      const { canalActualizado, canalError } = await resolverPreAmenaza(
+        casoAResolver.id,
+        motivoResolucion,
+        usuario,
+        { avisarCanal: avisarCanalResolucion }
+      );
+      const cod = codigoPreAmenaza(casoAResolver);
+      setCasoAResolver(null);
+      setMotivoResolucion('');
+      const notaCanal = canalActualizado
+        ? ' y aviso actualizado en @PAS_informativo'
+        : canalError
+          ? ` (resuelta, pero falló Telegram: ${canalError})`
+          : '';
+      setMensaje({
+        tipo: canalError ? 'error' : 'ok',
+        texto: `${cod} marcada como resuelta${notaCanal}.`,
+      });
+    } catch (err) {
+      setMensaje({
+        tipo: 'error',
+        texto: err?.message || 'No se pudo marcar como resuelta.',
+      });
+    } finally {
+      setOcupadoId(null);
+    }
+  };
+
   const abrirModalDescarte = (item) => {
     setSeleccionadaId(item.id);
     setCasoADescartar(item);
@@ -330,6 +377,7 @@ export default function PreAmenazas() {
   const badgeEstado = (estado) => {
     if (estado === 'en_triaje') return 'bg-sky-700 text-white';
     if (estado === 'descartada') return 'bg-rose-700 text-white';
+    if (estado === 'resuelta') return 'bg-teal-700 text-white';
     if (estado === 'confirmada') return 'bg-emerald-700 text-white';
     return 'bg-amber-700 text-white';
   };
@@ -630,7 +678,7 @@ export default function PreAmenazas() {
                   Bandeja de pre-amenazas y amenazas ({listaFiltrada.length})
                 </h2>
                 <p className="text-xs text-slate-600">
-                  Pre-amenazas del bot ciudadano por verificar y amenazas confirmadas.
+                  Pre-amenazas del bot ciudadano por verificar, amenazas confirmadas y resueltas.
                 </p>
               </div>
               <div className="flex flex-wrap gap-1">
@@ -647,6 +695,10 @@ export default function PreAmenazas() {
                   [
                     'confirmada',
                     `Confirmadas (${amenazas.filter((x) => x.estado === 'confirmada').length})`,
+                  ],
+                  [
+                    'resuelta',
+                    `Resueltas (${amenazas.filter((x) => x.estado === 'resuelta').length})`,
                   ],
                   [
                     'descartada',
@@ -813,6 +865,17 @@ export default function PreAmenazas() {
                       </button>
                     )}
 
+                    {seleccionada.estado === 'confirmada' && (
+                      <button
+                        type="button"
+                        disabled={ocupadoId === seleccionada.id}
+                        onClick={() => abrirModalResolucion(seleccionada)}
+                        className="rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-teal-800 disabled:opacity-50"
+                      >
+                        ✓ Marcar como resuelta
+                      </button>
+                    )}
+
                     {(seleccionada.estado === 'pendiente_revision' ||
                       seleccionada.estado === 'en_triaje') && (
                       <button
@@ -849,6 +912,13 @@ export default function PreAmenazas() {
                     )}
                   </div>
                 </div>
+
+                {seleccionada.estado === 'resuelta' && seleccionada.motivo_resolucion && (
+                  <div className="rounded-xl bg-teal-50 p-3 text-xs font-bold text-teal-950 ring-1 ring-teal-200">
+                    Resuelta — Motivo: “{seleccionada.motivo_resolucion}”
+                    {seleccionada.resuelta_en ? ` · ${formatoHora(seleccionada.resuelta_en)}` : ''}
+                  </div>
+                )}
 
                 {seleccionada.estado === 'descartada' && seleccionada.motivo_descarte && (
                   <div className="rounded-xl bg-rose-50 p-3 text-xs font-bold text-rose-900 ring-1 ring-rose-200">
@@ -898,6 +968,80 @@ export default function PreAmenazas() {
           </section>
         </div>
       </main>
+
+      {casoAResolver && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4"
+          onClick={() => !ocupadoId && setCasoAResolver(null)}
+        >
+          <form
+            onSubmit={manejarConfirmarResolucion}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-3 rounded-2xl bg-white p-5 shadow-2xl"
+          >
+            <h3 className="text-base font-black">
+              Resolver {codigoPreAmenaza(casoAResolver)}
+            </h3>
+            <p className="text-xs text-slate-600">{casoAResolver.afectacion}</p>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700">
+                Motivo de resolución / neutralización (mín. 3 caracteres) *
+              </label>
+              <input
+                type="text"
+                required
+                minLength={3}
+                autoFocus
+                value={motivoResolucion}
+                onChange={(e) => setMotivoResolucion(e.target.value)}
+                placeholder="Ej. Peligro retirado y vía despejada"
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {MOTIVOS_RESOLUCION_AMENAZA.map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setMotivoResolucion(m)}
+                    className="rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-teal-100 hover:text-teal-900"
+                  >
+                    + {m}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-slate-700">
+              <input
+                type="checkbox"
+                checked={avisarCanalResolucion}
+                onChange={(e) => setAvisarCanalResolucion(e.target.checked)}
+                className="rounded"
+              />
+              Actualizar / publicar resolución en @PAS_informativo
+            </label>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={ocupadoId === casoAResolver.id}
+                onClick={() => setCasoAResolver(null)}
+                className="rounded-xl bg-slate-100 px-3.5 py-2 text-xs font-bold"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={ocupadoId === casoAResolver.id}
+                className="rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-extrabold text-white"
+              >
+                {ocupadoId === casoAResolver.id ? 'Guardando…' : 'Confirmar resolución'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {casoADescartar && (
         <div
