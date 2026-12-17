@@ -94,6 +94,12 @@ function armarTextoMensaje(punto, accion = 'publicar') {
   return lineas.join('\n');
 }
 
+function esMensajeInexistente(errorMsg = '') {
+  return /message to edit not found|message not found|message_id_invalid|chat not found/i.test(
+    String(errorMsg)
+  );
+}
+
 async function llamarTelegram(token, metodo, body) {
   const resp = await fetch(`https://api.telegram.org/bot${token}/${metodo}`, {
     method: 'POST',
@@ -112,15 +118,15 @@ export default async function handler(req, res) {
     return res.status(405).json({ ok: false, error: 'Método no permitido' });
   }
 
-const botToken = process.env.TELEGRAM_BOT_TOKEN;
-const canalId = process.env.TELEGRAM_PUBLIC_CHANNEL_ID || process.env.TELEGRAM_CANAL_ID;
+  const botToken = process.env.TELEGRAM_BOT_TOKEN;
+  const canalId = process.env.TELEGRAM_PUBLIC_CHANNEL_ID || process.env.TELEGRAM_CANAL_ID;
 
-if (!botToken || !canalId) {
-  return res.status(500).json({
-    ok: false,
-    error: 'Falta configurar TELEGRAM_BOT_TOKEN o TELEGRAM_PUBLIC_CHANNEL_ID en el servidor.',
-  });
-}
+  if (!botToken || !canalId) {
+    return res.status(500).json({
+      ok: false,
+      error: 'Falta configurar TELEGRAM_BOT_TOKEN o TELEGRAM_PUBLIC_CHANNEL_ID en el servidor.',
+    });
+  }
 
   const { accion = 'publicar', punto, messageId } = req.body || {};
 
@@ -129,26 +135,67 @@ if (!botToken || !canalId) {
   }
 
   try {
-    const text = armarTextoMensaje(punto, accion);
     const idExistente = messageId ?? punto.telegram_message_id ?? null;
 
     if ((accion === 'actualizar' || accion === 'cerrar') && idExistente) {
-      const editado = await llamarTelegram(botToken, 'editMessageText', {
-        chat_id: canalId,
-        message_id: Number(idExistente),
-        text,
-        parse_mode: 'HTML',
-        disable_web_page_preview: true,
-      });
+      const text = armarTextoMensaje(punto, accion);
+      try {
+        const editado = await llamarTelegram(botToken, 'editMessageText', {
+          chat_id: canalId,
+          message_id: Number(idExistente),
+          text,
+          parse_mode: 'HTML',
+          disable_web_page_preview: true,
+        });
 
+        return res.status(200).json({
+          ok: true,
+          accion,
+          message_id: editado?.message_id ?? Number(idExistente),
+          publicado_en: new Date().toISOString(),
+        });
+      } catch (errEdit) {
+        if (esMensajeInexistente(errEdit?.message)) {
+          if (accion === 'cerrar') {
+            return res.status(200).json({
+              ok: true,
+              accion: 'cerrar',
+              omitido: true,
+              message_id: null,
+              publicado_en: new Date().toISOString(),
+            });
+          }
+
+          const textoNuevo = armarTextoMensaje(punto, 'publicar');
+          const reenviado = await llamarTelegram(botToken, 'sendMessage', {
+            chat_id: canalId,
+            text: textoNuevo,
+            parse_mode: 'HTML',
+            disable_web_page_preview: true,
+          });
+
+          return res.status(200).json({
+            ok: true,
+            accion: 'republicado',
+            message_id: reenviado?.message_id ?? null,
+            publicado_en: new Date().toISOString(),
+          });
+        }
+        throw errEdit;
+      }
+    }
+
+    if (accion === 'cerrar' && !idExistente) {
       return res.status(200).json({
         ok: true,
-        accion,
-        message_id: editado?.message_id ?? Number(idExistente),
+        accion: 'cerrar',
+        omitido: true,
+        message_id: null,
         publicado_en: new Date().toISOString(),
       });
     }
 
+    const text = armarTextoMensaje(punto, 'publicar');
     const enviado = await llamarTelegram(botToken, 'sendMessage', {
       chat_id: canalId,
       text,
