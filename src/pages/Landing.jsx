@@ -13,7 +13,7 @@ import {
   TIPOS_FIJOS,
   TIPOS_TEMPORALES,
   usePuntosSeguros,
-  resumenVigenciaPunto,
+  resumenVigenciaPunto
 } from '../lib/puntosSeguros.js';
 import { useAuth } from '../lib/auth.js';
 
