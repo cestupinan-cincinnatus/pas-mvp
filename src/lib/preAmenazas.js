@@ -329,3 +329,79 @@ export function usePreAmenazas({ incluirCerradas = true } = {}) {
 
   return lista;
 }
+
+export async function resolverPreAmenaza(
+  id,
+  motivo,
+  usuario = null,
+  { avisarCanal = false } = {}
+) {
+  if (!usuario?.id) {
+    throw new Error('Debes tener una sesión activa para resolver una amenaza.');
+  }
+
+  const limpio = String(motivo || '').trim().slice(0, 300);
+  if (limpio.length < 3) {
+    throw new Error('Escribe el motivo de resolución (mínimo 3 caracteres).');
+  }
+
+  const previo = snapshot.find((x) => x.id === id) || null;
+  const ahoraIso = new Date().toISOString();
+
+  const { data, error } = await supabase
+    .from('pre_amenazas')
+    .update({
+      estado: 'resuelta',
+      motivo_resolucion: limpio,
+      resuelta_en: ahoraIso,
+      revisado_por: usuario.id,
+      revisado_en: ahoraIso,
+    })
+    .eq('id', id)
+    .eq('estado', 'confirmada')
+    .select()
+    .single();
+
+  if (error) throw error;
+
+  let canalActualizado = false;
+  let canalError = null;
+  const tieneMensajePrevio = Boolean(data?.canal_publico_message_id || previo?.canal_publico_message_id);
+
+  if (tieneMensajePrevio || avisarCanal) {
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData?.session?.access_token;
+      if (!token) {
+        throw new Error('Sesión sin token para notificar al canal.');
+      }
+
+      const res = await fetch('/api/telegram/publicar-amenaza', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          id: data.id,
+          accion: 'resuelta',
+          motivo_resolucion: limpio,
+          canal_publico_message_id:
+            data?.canal_publico_message_id || previo?.canal_publico_message_id || null,
+        }),
+      });
+
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || body?.ok === false) {
+        canalError = body?.error || 'No se pudo actualizar el aviso en Telegram.';
+      } else {
+        canalActualizado = true;
+      }
+    } catch (err) {
+      canalError = err?.message || 'Falló la conexión con Telegram.';
+    }
+  }
+
+  await cargarPreAmenazas({ incluirCerradas: true });
+  return { amenaza: data, canalActualizado, canalError };
+}
