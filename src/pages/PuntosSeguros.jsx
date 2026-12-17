@@ -6,6 +6,7 @@ import {
   actualizarPuntoSeguro,
   crearPuntoSeguro,
   desactivarPuntoSeguro,
+  difundirPuntoEnTelegram,
   eliminarPuntoSeguro,
   esPuntoTemporal,
   ETIQUETA_TIPO_PUNTO,
@@ -66,6 +67,7 @@ export default function PuntosSeguros() {
   const { usuario } = useAuth();
   const puntos = usePuntosSeguros();
   const [form, setForm] = useState(FORM_INICIAL);
+  const [publicarCanal, setPublicarCanal] = useState(false);
   const [editandoId, setEditandoId] = useState(null);
   const [guardando, setGuardando] = useState(false);
   const [ocupadoId, setOcupadoId] = useState(null);
@@ -94,37 +96,43 @@ export default function PuntosSeguros() {
     return puntosFiltrados.slice(inicio, inicio + LIMITE_CONSULTA_BD);
   }, [puntosFiltrados, pagina]);
 
-  const cambiar = (k, v) =>
-    setForm((f) => {
-      if (k === 'tipo') {
-        const esTemp = esPuntoTemporal(v);
-        if (esTemp) {
-          return {
-            ...f,
-            tipo: v,
-            horario: '',
-          };
-        }
-        return {
-          ...f,
-          tipo: v,
-          horario: OPCIONES_HORARIO_FIJO.includes(f.horario) ? f.horario : '24 horas',
-          inicia_en: '',
-          finaliza_en: '',
-        };
+  const cambiar = (k, v) => {
+    if (k === 'tipo') {
+      const esTemp = esPuntoTemporal(v);
+      if (!editandoId) {
+        setPublicarCanal(esTemp);
       }
-      return { ...f, [k]: v };
-    });
+      setForm((f) =>
+        esTemp
+          ? {
+              ...f,
+              tipo: v,
+              horario: '',
+            }
+          : {
+              ...f,
+              tipo: v,
+              horario: OPCIONES_HORARIO_FIJO.includes(f.horario) ? f.horario : '24 horas',
+              inicia_en: '',
+              finaliza_en: '',
+            }
+      );
+      return;
+    }
+    setForm((f) => ({ ...f, [k]: v }));
+  };
 
   const cancelarEdicion = () => {
     setEditandoId(null);
     setForm(FORM_INICIAL);
+    setPublicarCanal(false);
   };
 
   const iniciarEdicion = (punto) => {
     setMensaje(null);
     setEditandoId(punto.id);
     const esTemp = esPuntoTemporal(punto.tipo);
+    setPublicarCanal(Boolean(punto.telegram_message_id) || esTemp);
 
     setForm({
       nombre: punto.nombre || '',
@@ -208,24 +216,47 @@ export default function PuntosSeguros() {
       };
 
       if (editandoId) {
-        const res = await actualizarPuntoSeguro(editandoId, payload, usuario);
+        const res = await actualizarPuntoSeguro(editandoId, payload, usuario, {
+          publicarEnCanal: publicarCanal,
+        });
         cancelarEdicion();
-        setMensaje({
-          tipo: 'ok',
-          texto: res.offline
-            ? 'Registro actualizado en cola local.'
-            : 'Registro actualizado correctamente.',
-        });
+        if (res.telegramError) {
+          setMensaje({
+            tipo: 'error',
+            texto: `Registro actualizado, pero falló Telegram: ${res.telegramError}`,
+          });
+        } else {
+          setMensaje({
+            tipo: 'ok',
+            texto: res.offline
+              ? 'Registro actualizado en cola local.'
+              : res.telegramActualizado
+                ? 'Registro actualizado y mensaje editado en el canal de Telegram.'
+                : 'Registro actualizado correctamente.',
+          });
+        }
       } else {
-        const res = await crearPuntoSeguro(payload, usuario);
-        setForm(FORM_INICIAL);
-        setPagina(1);
-        setMensaje({
-          tipo: 'ok',
-          texto: res.offline
-            ? 'Guardado en cola local. Se subirá automáticamente cuando vuelva la señal.'
-            : 'Guardado en Supabase y visible en la plataforma.',
+        const res = await crearPuntoSeguro(payload, usuario, {
+          publicarEnCanal: publicarCanal,
         });
+        setForm(FORM_INICIAL);
+        setPublicarCanal(false);
+        setPagina(1);
+        if (res.telegramError) {
+          setMensaje({
+            tipo: 'error',
+            texto: `Guardado en Supabase, pero falló Telegram: ${res.telegramError}`,
+          });
+        } else {
+          setMensaje({
+            tipo: 'ok',
+            texto: res.offline
+              ? 'Guardado en cola local. Se subirá automáticamente cuando vuelva la señal.'
+              : res.telegramPublicado
+                ? 'Guardado y publicado en el canal informativo de Telegram.'
+                : 'Guardado en Supabase y visible en la plataforma.',
+          });
+        }
       }
     } catch (err) {
       setMensaje({ tipo: 'error', texto: err?.message || 'No se pudo guardar el registro.' });
@@ -234,13 +265,40 @@ export default function PuntosSeguros() {
     }
   };
 
-  const darDeBaja = async (id) => {
+  const publicarManualEnCanal = async (punto) => {
     setMensaje(null);
-    setOcupadoId(id);
+    setOcupadoId(punto.id);
     try {
-      await desactivarPuntoSeguro(id);
-      if (editandoId === id) cancelarEdicion();
-      setMensaje({ tipo: 'ok', texto: 'Registro cerrado (desactivado).' });
+      const res = await difundirPuntoEnTelegram(punto, 'publicar');
+      setMensaje({
+        tipo: 'ok',
+        texto:
+          res.accion === 'actualizar'
+            ? `Mensaje actualizado en el canal para "${punto.nombre}".`
+            : `Publicado en el canal informativo: "${punto.nombre}".`,
+      });
+    } catch (err) {
+      setMensaje({
+        tipo: 'error',
+        texto: err?.message || 'No se pudo publicar en el canal de Telegram.',
+      });
+    } finally {
+      setOcupadoId(null);
+    }
+  };
+
+  const darDeBaja = async (punto) => {
+    setMensaje(null);
+    setOcupadoId(punto.id);
+    try {
+      const res = await desactivarPuntoSeguro(punto);
+      if (editandoId === punto.id) cancelarEdicion();
+      setMensaje({
+        tipo: 'ok',
+        texto: res?.telegramCerrado
+          ? 'Registro cerrado y marcado como [CERRADO] en Telegram.'
+          : 'Registro cerrado (desactivado).',
+      });
     } catch (err) {
       setMensaje({ tipo: 'error', texto: err?.message || 'No tienes permiso para desactivar este registro.' });
     } finally {
@@ -502,6 +560,20 @@ export default function PuntosSeguros() {
               />
             </div>
 
+            <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-bold text-slate-700">
+              <input
+                type="checkbox"
+                checked={publicarCanal}
+                onChange={(e) => setPublicarCanal(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-cian focus:ring-cian"
+              />
+              <span>
+                {editandoId
+                  ? 'Actualizar / publicar en canal informativo de Telegram'
+                  : 'Publicar en canal informativo ciudadano (Telegram)'}
+              </span>
+            </label>
+
             {mensaje && (
               <div
                 className={`rounded-xl p-3 text-xs font-bold ${
@@ -561,6 +633,7 @@ export default function PuntosSeguros() {
                 const ocupado = ocupadoId === p.id;
                 const temporal = esPuntoTemporal(p.tipo);
                 const vigencia = resumenVigencia(p);
+                const yaEnCanal = Boolean(p.telegram_message_id);
                 return (
                   <article key={p.id} className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
                     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -573,6 +646,11 @@ export default function PuntosSeguros() {
                           >
                             {ETIQUETA_TIPO_PUNTO[p.tipo] || 'Punto seguro'}
                           </span>
+                          {yaEnCanal && (
+                            <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-bold text-sky-800">
+                              En canal Telegram
+                            </span>
+                          )}
                           {p.pendienteSync && (
                             <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
                               Pendiente de sincronizar
@@ -596,6 +674,16 @@ export default function PuntosSeguros() {
 
                       {esGestionable && (
                         <div className="flex flex-wrap gap-1.5">
+                          {!yaEnCanal && !String(p.id).startsWith('local-') && (
+                            <button
+                              type="button"
+                              disabled={ocupado}
+                              onClick={() => publicarManualEnCanal(p)}
+                              className="rounded-xl bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+                            >
+                              Publicar en canal
+                            </button>
+                          )}
                           <button
                             type="button"
                             disabled={ocupado}
@@ -607,7 +695,7 @@ export default function PuntosSeguros() {
                           <button
                             type="button"
                             disabled={ocupado}
-                            onClick={() => darDeBaja(p.id)}
+                            onClick={() => darDeBaja(p)}
                             className="rounded-xl bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
                           >
                             Cerrar
