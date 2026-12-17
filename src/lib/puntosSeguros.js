@@ -4,7 +4,7 @@ import { supabase } from './supabase.js';
 const CLAVE_CACHE = 'pas.puntos_seguros.cache.v1';
 const CLAVE_COLA = 'pas.puntos_seguros.cola.v1';
 const CAMPOS_PUNTO =
-  'id, nombre, tipo, canton, sector, lat, lon, capacidad, organizacion, contacto, horario, inicia_en, finaliza_en, activo, creado_por, creado_en';
+  'id, nombre, tipo, canton, sector, lat, lon, capacidad, organizacion, contacto, horario, inicia_en, finaliza_en, activo, creado_por, creado_en, telegram_message_id, telegram_publicado_en';
 
 export const LIMITE_CONSULTA_BD = 6;
 export const TIPOS_FIJOS = ['albergue', 'acopio', 'ambos'];
@@ -129,6 +129,67 @@ function validarYNormalizar(datos, usuario) {
   };
 }
 
+function actualizarEnCache(puntoActualizado) {
+  if (!puntoActualizado?.id) return;
+  const cacheActual = leerJson(CLAVE_CACHE, []);
+  const existe = cacheActual.some((x) => x.id === puntoActualizado.id);
+  const nuevaCache = existe
+    ? cacheActual.map((x) => (x.id === puntoActualizado.id ? puntoActualizado : x))
+    : [puntoActualizado, ...cacheActual].slice(0, LIMITE_CONSULTA_BD);
+  guardarJson(CLAVE_CACHE, nuevaCache);
+  emitir(null);
+}
+
+export async function difundirPuntoEnTelegram(punto, accion = 'publicar') {
+  if (!punto || String(punto.id).startsWith('local-')) {
+    throw new Error('El punto debe estar guardado en la base de datos antes de publicarse en Telegram.');
+  }
+
+  const accionEfectiva =
+    accion === 'publicar' && punto.telegram_message_id ? 'actualizar' : accion;
+
+  const resp = await fetch('/api/telegram/publicar-punto', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      accion: accionEfectiva,
+      messageId: punto.telegram_message_id || null,
+      punto,
+    }),
+  });
+
+  const payload = await resp.json().catch(() => ({}));
+  if (!resp.ok || !payload.ok) {
+    throw new Error(payload.error || 'No se pudo comunicar con el canal de Telegram.');
+  }
+
+  const msgId = payload.message_id ?? punto.telegram_message_id ?? null;
+  const publicadoEn = payload.publicado_en || new Date().toISOString();
+
+  const { data, error } = await supabase
+    .from('puntos_seguros')
+    .update({
+      telegram_message_id: msgId,
+      telegram_publicado_en: publicadoEn,
+    })
+    .eq('id', punto.id)
+    .select(CAMPOS_PUNTO)
+    .single();
+
+  if (!error && data) {
+    actualizarEnCache(data);
+    return { ok: true, accion: accionEfectiva, data };
+  }
+
+  const respaldo = {
+    ...punto,
+    telegram_message_id: msgId,
+    telegram_publicado_en: publicadoEn,
+  };
+  actualizarEnCache(respaldo);
+  return { ok: true, accion: accionEfectiva, data: respaldo };
+}
+
 export async function consultarPuntosSegurosPagina({
   pagina = 1,
   tamano = LIMITE_CONSULTA_BD,
@@ -229,7 +290,7 @@ export async function sincronizarColaPuntosSeguros() {
   }
 }
 
-export async function crearPuntoSeguro(datos, usuario) {
+export async function crearPuntoSeguro(datos, usuario, { publicarEnCanal = false } = {}) {
   const registro = validarYNormalizar(datos, usuario);
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
 
@@ -246,8 +307,29 @@ export async function crearPuntoSeguro(datos, usuario) {
         .slice(0, LIMITE_CONSULTA_BD - 1);
       guardarJson(CLAVE_CACHE, [data, ...cacheActual]);
       emitir(null);
+
+      let telegramPublicado = false;
+      let telegramError = null;
+      let puntoFinal = data;
+
+      if (publicarEnCanal) {
+        try {
+          const resTg = await difundirPuntoEnTelegram(data, 'publicar');
+          telegramPublicado = true;
+          puntoFinal = resTg.data || data;
+        } catch (errTg) {
+          telegramError = errTg?.message || 'No se pudo publicar en Telegram.';
+        }
+      }
+
       await refrescarPuntosSeguros(1);
-      return { ok: true, offline: false, data };
+      return {
+        ok: true,
+        offline: false,
+        data: puntoFinal,
+        telegramPublicado,
+        telegramError,
+      };
     }
 
     if (error) {
@@ -269,10 +351,10 @@ export async function crearPuntoSeguro(datos, usuario) {
   cola.unshift(itemLocal);
   guardarJson(CLAVE_COLA, cola);
   emitir(null);
-  return { ok: true, offline: true, data: itemLocal };
+  return { ok: true, offline: true, data: itemLocal, telegramPublicado: false };
 }
 
-export async function actualizarPuntoSeguro(id, datos, usuario) {
+export async function actualizarPuntoSeguro(id, datos, usuario, { publicarEnCanal = false } = {}) {
   if (!id) throw new Error('ID de punto seguro inválido.');
   if (String(id).startsWith('local-')) {
     const validado = validarYNormalizar(datos, usuario);
@@ -282,7 +364,7 @@ export async function actualizarPuntoSeguro(id, datos, usuario) {
     );
     guardarJson(CLAVE_COLA, actualizada);
     emitir(null);
-    return { ok: true, offline: true };
+    return { ok: true, offline: true, telegramActualizado: false };
   }
 
   const validado = validarYNormalizar(datos, usuario);
@@ -299,22 +381,47 @@ export async function actualizarPuntoSeguro(id, datos, usuario) {
     throw new Error(`No se pudo actualizar: ${error.message}`);
   }
 
-  const cacheActual = leerJson(CLAVE_CACHE, []);
-  const nuevaCache = cacheActual.some((x) => x.id === id)
-    ? cacheActual.map((x) => (x.id === id ? data : x))
-    : [data, ...cacheActual].slice(0, LIMITE_CONSULTA_BD);
-  guardarJson(CLAVE_CACHE, nuevaCache);
-  emitir(null);
+  actualizarEnCache(data);
+
+  let telegramActualizado = false;
+  let telegramError = null;
+  let puntoFinal = data;
+
+  if (data.telegram_message_id || publicarEnCanal) {
+    try {
+      const accionTg = data.telegram_message_id ? 'actualizar' : 'publicar';
+      const resTg = await difundirPuntoEnTelegram(data, accionTg);
+      telegramActualizado = true;
+      puntoFinal = resTg.data || data;
+    } catch (errTg) {
+      telegramError = errTg?.message || 'No se pudo actualizar el mensaje en Telegram.';
+    }
+  }
+
   await refrescarPuntosSeguros(1);
-  return { ok: true, offline: false, data };
+  return {
+    ok: true,
+    offline: false,
+    data: puntoFinal,
+    telegramActualizado,
+    telegramError,
+  };
 }
 
-export async function desactivarPuntoSeguro(id) {
+export async function desactivarPuntoSeguro(puntoOId) {
+  const id = typeof puntoOId === 'object' ? puntoOId?.id : puntoOId;
+  const puntoPrevio =
+    typeof puntoOId === 'object'
+      ? puntoOId
+      : snapshot.find((x) => x.id === id) || null;
+
+  if (!id) throw new Error('ID de punto seguro inválido.');
+
   if (String(id).startsWith('local-')) {
     const cola = leerJson(CLAVE_COLA, []);
     guardarJson(CLAVE_COLA, cola.filter((x) => x.id !== id));
     emitir(null);
-    return;
+    return { telegramCerrado: false };
   }
 
   const { error } = await supabase
@@ -329,7 +436,27 @@ export async function desactivarPuntoSeguro(id) {
   const cacheActual = leerJson(CLAVE_CACHE, []).filter((x) => x.id !== id);
   guardarJson(CLAVE_CACHE, cacheActual);
   emitir(null);
+
+  let telegramCerrado = false;
+  if (puntoPrevio?.telegram_message_id) {
+    try {
+      await fetch('/api/telegram/publicar-punto', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          accion: 'cerrar',
+          messageId: puntoPrevio.telegram_message_id,
+          punto: { ...puntoPrevio, activo: false },
+        }),
+      });
+      telegramCerrado = true;
+    } catch {
+      /* no bloquea el cierre del punto */
+    }
+  }
+
   await refrescarPuntosSeguros(1);
+  return { telegramCerrado };
 }
 
 export async function eliminarPuntoSeguro(id) {
