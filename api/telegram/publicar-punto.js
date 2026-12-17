@@ -112,15 +112,15 @@ export default async function handler(req, res) {
     return res.status(405).json({ ok: false, error: 'Método no permitido' });
   }
 
-  const botToken = process.env.TELEGRAM_BOT_TOKEN;
-  const canalId = process.env.TELEGRAM_CANAL_ID;
+const botToken = process.env.TELEGRAM_BOT_TOKEN;
+const canalId = process.env.TELEGRAM_PUBLIC_CHANNEL_ID || process.env.TELEGRAM_CANAL_ID;
 
-  if (!botToken || !canalId) {
-    return res.status(500).json({
-      ok: false,
-      error: 'Falta configurar TELEGRAM_BOT_TOKEN o TELEGRAM_CANAL_ID en el servidor.',
-    });
-  }
+if (!botToken || !canalId) {
+  return res.status(500).json({
+    ok: false,
+    error: 'Falta configurar TELEGRAM_BOT_TOKEN o TELEGRAM_PUBLIC_CHANNEL_ID en el servidor.',
+  });
+}
 
   const { accion = 'publicar', punto, messageId } = req.body || {};
 
