@@ -4,7 +4,11 @@ import { ALBERGUES, MAPA_INICIAL } from '../lib/config.js';
 import { dibujarLluvia } from './capaLluvia.js';
 import { valorCelda } from '../lib/wrf.js';
 import { nombreCanton } from '../lib/cantones.js';
-import { ETIQUETA_TIPO_PUNTO } from '../lib/puntosSeguros.js';
+import {
+  esPuntoTemporal,
+  ETIQUETA_TIPO_PUNTO,
+  resumenVigenciaPunto,
+} from '../lib/puntosSeguros.js';
 
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({
