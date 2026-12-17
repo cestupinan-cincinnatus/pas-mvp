@@ -7,8 +7,16 @@ export const ETIQUETA_ESTADO_PRE_AMENAZA = {
   pendiente_revision: 'Pendiente de revisión',
   en_triaje: 'En verificación',
   confirmada: 'Confirmada',
+  resuelta: 'Resuelta',
   descartada: 'Descartada',
 };
+
+export const MOTIVOS_RESOLUCION_AMENAZA = [
+  'Peligro retirado y vía despejada',
+  'Atendido por empresa eléctrica / servicios básicos',
+  'Drenaje / alcantarillado habilitado',
+  'Zona señalizada y controlada',
+];
 
 export const ETIQUETA_NIVEL_RIESGO = {
   bajo: 'Bajo',
