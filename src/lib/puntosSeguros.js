@@ -378,3 +378,42 @@ export function usePuntosSeguros() {
 
   return estado.lista;
 }
+
+export function formatearFechaHoraPunto(iso) {
+  if (!iso) return '';
+  const fecha = new Date(iso);
+  if (Number.isNaN(fecha.getTime())) return String(iso);
+  return fecha.toLocaleString('es-EC', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export function resumenVigenciaPunto(punto) {
+  if (!esPuntoTemporal(punto?.tipo)) {
+    return {
+      etiqueta: 'Horario',
+      valor: punto?.horario || null,
+      observacion: null,
+    };
+  }
+  const inicio = formatearFechaHoraPunto(punto?.inicia_en);
+  const fin = formatearFechaHoraPunto(punto?.finaliza_en);
+  const vigencia =
+    inicio && fin
+      ? `Del ${inicio} al ${fin}`
+      : inicio
+        ? `Desde ${inicio}`
+        : fin
+          ? `Hasta ${fin}`
+          : null;
+
+  return {
+    etiqueta: 'Vigencia',
+    valor: vigencia,
+    observacion: punto?.horario || null,
+  };
+}
