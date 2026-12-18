@@ -28,7 +28,9 @@ export default function ModalEvidencia({
         const endpoint =
           origen === 'reporte'
             ? `/api/telegram/evidencia-reporte?${params.toString()}`
-            : `/api/telegram/evidencia?${params.toString()}`;
+            : origen === 'pre_amenaza'
+              ? `/api/telegram/evidencia-amenaza?${params.toString()}`
+              : `/api/telegram/evidencia?${params.toString()}`;
 
         const res = await fetch(endpoint, {
           headers: { Authorization: `Bearer ${token}` },

@@ -21,6 +21,7 @@ import {
 import { META_PRIORIDAD } from '../lib/prioridad.js';
 import { LogoPAS, NombrePAS } from '../components/Marca.jsx';
 import MiniMapa from '../components/MiniMapa.jsx';
+import ModalEvidencia from '../components/ModalEvidencia.jsx';
 import { supabase } from '../lib/supabase.js';
 
 const TAMANO_PAGINA = 10;
@@ -59,6 +60,7 @@ export default function PreAmenazas() {
   const [filtroEstado, setFiltroEstado] = useState('todas');
   const [paginaActual, setPaginaActual] = useState(1);
   const [seleccionadaId, setSeleccionadaId] = useState(null);
+  const [evidenciaAbierta, setEvidenciaAbierta] = useState(null);
   const [casoADescartar, setCasoADescartar] = useState(null);
   const [motivoDescarte, setMotivoDescarte] = useState('');
   const [casoAResolver, setCasoAResolver] = useState(null);
@@ -721,84 +723,6 @@ export default function PreAmenazas() {
               </div>
             </div>
 
-            {listaFiltrada.length === 0 ? (
-              <div className="rounded-2xl bg-white p-8 text-center text-sm text-slate-500 shadow-sm ring-1 ring-slate-200">
-                No hay registros en este filtro.
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {tarjetasPagina.map((item) => {
-                  const activa = seleccionada?.id === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => seleccionarCaso(item)}
-                      className={`w-full rounded-2xl p-3.5 text-left transition ring-1 ${
-                        activa
-                          ? 'bg-amber-50/80 ring-2 ring-amber-600 shadow-xs'
-                          : 'bg-white ring-slate-200 hover:bg-slate-50'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${badgeEstado(item.estado)}`}
-                          >
-                            {ETIQUETA_ESTADO_PRE_AMENAZA[item.estado] || item.estado}
-                          </span>
-                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
-                            {item.origen === 'operador_web' ? 'Operador web' : 'Telegram'}
-                          </span>
-                        </div>
-                        <span className="text-xs font-black text-slate-700">
-                          {codigoPreAmenaza(item)}
-                        </span>
-                      </div>
-
-                      <div className="mt-1.5 text-sm font-black text-pizarra">{item.afectacion}</div>
-                      <div className="text-xs text-slate-600">
-                        <b>{item.canton}</b> · {item.sector}
-                      </div>
-
-                      <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-bold text-slate-600">
-                        <span>Riesgo: {ETIQUETA_NIVEL_RIESGO[item.nivel_riesgo] || item.nivel_riesgo}</span>
-                        {item.riesgo_brigadas && (
-                          <span className="rounded bg-red-100 px-1.5 py-0.5 text-red-800">
-                            Riesgo brigadas
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-
-                {totalPaginas > 1 && (
-                  <div className="flex items-center justify-between rounded-2xl bg-white px-3 py-2 text-xs text-slate-600 ring-1 ring-slate-200">
-                    <button
-                      type="button"
-                      disabled={paginaActual <= 1}
-                      onClick={() => setPaginaActual((p) => Math.max(1, p - 1))}
-                      className="rounded-lg bg-slate-100 px-3 py-1.5 font-bold disabled:opacity-40"
-                    >
-                      ← Anterior
-                    </button>
-                    <span>
-                      Pág. <b>{paginaActual}</b> / <b>{totalPaginas}</b>
-                    </span>
-                    <button
-                      type="button"
-                      disabled={paginaActual >= totalPaginas}
-                      onClick={() => setPaginaActual((p) => Math.min(totalPaginas, p + 1))}
-                      className="rounded-lg bg-slate-100 px-3 py-1.5 font-bold disabled:opacity-40"
-                    >
-                      Siguiente →
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
             {seleccionada && (
               <article
                 ref={detalleRef}
@@ -958,16 +882,117 @@ export default function PreAmenazas() {
                 )}
 
                 {(seleccionada.photo_file_id || seleccionada.video_file_id) && (
-                  <p className="text-xs font-bold text-slate-600">
-                    📎 Evidencia respaldada en Sala de Evidencias de Telegram (
-                    {seleccionada.video_file_id ? 'Video' : 'Foto'}).
-                  </p>
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEvidenciaAbierta({
+                          id: seleccionada.id,
+                          titulo: `Evidencia · ${codigoPreAmenaza(seleccionada)}`,
+                          tipo: seleccionada.video_file_id ? 'video' : 'foto',
+                        })
+                      }
+                      className="rounded-xl bg-pizarra px-3.5 py-2 text-xs font-extrabold text-white hover:opacity-90"
+                    >
+                      Ver evidencia de Telegram
+                    </button>
+                  </div>
                 )}
               </article>
+            )}
+
+            {listaFiltrada.length === 0 ? (
+              <div className="rounded-2xl bg-white p-8 text-center text-sm text-slate-500 shadow-sm ring-1 ring-slate-200">
+                No hay registros en este filtro.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <div className="max-h-[420px] space-y-2.5 overflow-y-auto pr-1">
+                  {tarjetasPagina.map((item) => {
+                    const activa = seleccionada?.id === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => seleccionarCaso(item)}
+                        className={`w-full rounded-2xl p-3.5 text-left transition ring-1 ${
+                          activa
+                            ? 'bg-amber-50/80 ring-2 ring-amber-600 shadow-xs'
+                            : 'bg-white ring-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${badgeEstado(item.estado)}`}
+                            >
+                              {ETIQUETA_ESTADO_PRE_AMENAZA[item.estado] || item.estado}
+                            </span>
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
+                              {item.origen === 'operador_web' ? 'Operador web' : 'Telegram'}
+                            </span>
+                          </div>
+                          <span className="text-xs font-black text-slate-700">
+                            {codigoPreAmenaza(item)}
+                          </span>
+                        </div>
+
+                        <div className="mt-1.5 text-sm font-black text-pizarra">{item.afectacion}</div>
+                        <div className="text-xs text-slate-600">
+                          <b>{item.canton}</b> · {item.sector}
+                        </div>
+
+                        <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-bold text-slate-600">
+                          <span>Riesgo: {ETIQUETA_NIVEL_RIESGO[item.nivel_riesgo] || item.nivel_riesgo}</span>
+                          {item.riesgo_brigadas && (
+                            <span className="rounded bg-red-100 px-1.5 py-0.5 text-red-800">
+                              Riesgo brigadas
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {totalPaginas > 1 && (
+                  <div className="flex items-center justify-between rounded-2xl bg-white px-3 py-2 text-xs text-slate-600 ring-1 ring-slate-200">
+                    <button
+                      type="button"
+                      disabled={paginaActual <= 1}
+                      onClick={() => setPaginaActual((p) => Math.max(1, p - 1))}
+                      className="rounded-lg bg-slate-100 px-3 py-1.5 font-bold disabled:opacity-40"
+                    >
+                      ← Anterior
+                    </button>
+                    <span>
+                      Pág. <b>{paginaActual}</b> / <b>{totalPaginas}</b>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={paginaActual >= totalPaginas}
+                      onClick={() => setPaginaActual((p) => Math.min(totalPaginas, p + 1))}
+                      className="rounded-lg bg-slate-100 px-3 py-1.5 font-bold disabled:opacity-40"
+                    >
+                      Siguiente →
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
           </section>
         </div>
       </main>
+
+      {evidenciaAbierta && (
+        <ModalEvidencia
+          id={evidenciaAbierta.id}
+          origen="pre_amenaza"
+          tipo={evidenciaAbierta.tipo}
+          titulo={evidenciaAbierta.titulo}
+          onCerrar={() => setEvidenciaAbierta(null)}
+        />
+      )}
 
       {casoAResolver && (
         <div
@@ -1094,3 +1119,5 @@ export default function PreAmenazas() {
     </div>
   );
 }
+
+
