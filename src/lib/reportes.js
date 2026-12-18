@@ -10,7 +10,7 @@ import { calcularPrioridadPAS, META_PRIORIDAD } from './prioridad.js';
 import { guardarFoto, leerFoto, borrarFoto, dataUrlABlob } from './fotosOffline.js';
 
 const CLAVE_COLA = 'pas.cola.v1'; // NO se borra al cerrar sesión: son datos pendientes de enviar
-const ENDPOINT_SUBIDA_TELEGRAM = '/api/telegram/subir-evidencia-reportes';
+const ENDPOINT_SUBIDA_TELEGRAM = '/api/telegram/publicar-evidencia-reportes';
 const MSG_SIN_RED = 'Sin conexión. Inténtalo de nuevo cuando tengas señal.';
 const TAMANO_LOTE = 1000;
 const MAX_FILAS_LOTE = 10000;
