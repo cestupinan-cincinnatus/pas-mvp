@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './lib/auth.js';
 import { iniciarSincronizacion } from './lib/reportes.js';
+import { iniciarSincronizacionExpedientes } from './lib/expedientes.js';
 import Login from './pages/Login.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Reportar from './pages/Reportar.jsx';
@@ -13,6 +14,7 @@ import Admin from './pages/Admin.jsx';
 import SolicitudesEdicion from './pages/SolicitudesEdicion.jsx';
 import EmitirReportePreAlerta from './pages/EmitirReportePreAlerta.jsx';
 import Seguimiento from './pages/Seguimiento.jsx';
+import ExpedienteFamiliar from './pages/ExpedienteFamiliar.jsx';
 import Entidades from './pages/Entidades.jsx';
 import Landing from './pages/Landing.jsx';
 
@@ -35,10 +37,16 @@ function Protegida({ children }) {
   return children;
 }
 
-
 function Sincronizador() {
   const { usuario } = useAuth();
-  useEffect(() => iniciarSincronizacion(usuario), [usuario]);
+  useEffect(() => {
+    const limpiarReportes = iniciarSincronizacion(usuario);
+    const limpiarExpedientes = iniciarSincronizacionExpedientes(usuario);
+    return () => {
+      limpiarReportes?.();
+      limpiarExpedientes?.();
+    };
+  }, [usuario]);
   return null;
 }
 
@@ -60,6 +68,7 @@ export default function App() {
           <Route path="/admin" element={<SoloAdmin><Admin /></SoloAdmin>} />
           <Route path="/admin/solicitudes" element={<SoloAdmin><SolicitudesEdicion /></SoloAdmin>} />
           <Route path="/seguimiento/:id" element={<Protegida><Seguimiento /></Protegida>} />
+          <Route path="/expediente-familiar/:reporteId" element={<Protegida><ExpedienteFamiliar /></Protegida>} />
           <Route path="/entidades" element={<SoloAdmin><Entidades /></SoloAdmin>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
@@ -67,3 +76,4 @@ export default function App() {
     </AuthProvider>
   );
 }
+

@@ -21,6 +21,7 @@ import {
   TIPOS_AYUDA,
   UNIDADES,
 } from '../lib/ayudas.js';
+import { buscarExpedientePorReporte } from '../lib/expedientes.js';
 import { TIPOS_ENTIDAD, listarEntidades } from '../lib/entidades.js';
 
 const aInputLocal = (d) => {
@@ -84,6 +85,7 @@ export default function Seguimiento() {
   const sinSincronizar = Boolean(reporte?.pendienteCreacion);
   const cerrado = reporte?.estado === 'atendido';
   const puedeRegistrar = Boolean(reporte) && !cerrado && !sinSincronizar;
+  const expedienteActual = buscarExpedientePorReporte(reporte);
 
   const cargar = useCallback(async () => {
     if (!idReporte || sinSincronizar) {
@@ -252,6 +254,7 @@ export default function Seguimiento() {
   }
 
   const meta = META_PRIORIDAD[reporte.prioridad] || META_PRIORIDAD.verde;
+  const claveExpediente = reporte.id || reporte.idCliente;
 
   return (
     <div className="min-h-dvh bg-humo pb-10 text-pizarra">
@@ -269,6 +272,13 @@ export default function Seguimiento() {
             <span className="rounded-lg bg-slate-200 px-2.5 py-1 text-xs font-extrabold text-slate-800">
               {ETIQUETA_ESTADO[reporte.estado] || reporte.estado}
             </span>
+            <Link
+              to={`/expediente-familiar/${claveExpediente}`}
+              state={{ reporte, expediente: expedienteActual }}
+              className="rounded-xl bg-sky-50 px-3 py-2 text-xs font-extrabold text-sky-900 ring-1 ring-sky-200 hover:bg-sky-100"
+            >
+              {expedienteActual ? `👨‍👩‍👧‍👦 ${expedienteActual.codigo}` : '＋ Expediente familiar'}
+            </Link>
             <Link
               to="/reportar"
               state={{ reporte }}
