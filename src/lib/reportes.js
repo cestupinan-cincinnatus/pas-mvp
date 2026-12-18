@@ -3,13 +3,14 @@
 //   y se envían en orden (FIFO) al volver la conexión.
 // - Las ediciones del mismo reporte se fusionan en una sola (cuenta como 1 edición en el servidor).
 // - Prioridad, código y contadores de ediciones los fija el servidor (triggers SQL).
+// - Evidencias (foto/video) se suben a Telegram vía /api/telegram/subir-evidencia-reportes.
 import { useSyncExternalStore } from 'react';
 import { supabase } from './supabase.js';
 import { calcularPrioridadPAS, META_PRIORIDAD } from './prioridad.js';
 import { guardarFoto, leerFoto, borrarFoto, dataUrlABlob } from './fotosOffline.js';
 
 const CLAVE_COLA = 'pas.cola.v1'; // NO se borra al cerrar sesión: son datos pendientes de enviar
-const BUCKET = 'reportes-fotos';
+const ENDPOINT_SUBIDA_TELEGRAM = '/api/telegram/subir-evidencia-reportes';
 const MSG_SIN_RED = 'Sin conexión. Inténtalo de nuevo cuando tengas señal.';
 const TAMANO_LOTE = 1000;
 const MAX_FILAS_LOTE = 10000;
@@ -137,8 +138,10 @@ function desdeFila(f) {
     observaciones: f.observaciones ?? null,
     prioridad: f.prioridad,
     estado: f.estado,
-    fotoUrl: f.foto_url,
+    fotoUrl: f.foto_url ?? null,
     videoUrl: f.video_url ?? null,
+    photoFileId: f.photo_file_id ?? null,
+    videoFileId: f.video_file_id ?? null,
     creado: f.creado,
     creadoPor: f.creado_por,
     edicionHabilitada: f.edicion_habilitada,
@@ -180,6 +183,8 @@ function itemAReporte(i) {
     estado: 'pendiente',
     fotoUrl: null,
     videoUrl: null,
+    photoFileId: null,
+    videoFileId: null,
     tieneFotoLocal: i.tieneFoto,
     tieneVideoLocal: i.tieneVideo,
     creado: i.ts,
@@ -327,37 +332,71 @@ export async function recargar({ forzar = false } = {}) {
   }
 }
 
-// ---------- Sincronización de la cola (FIFO) ----------
-async function enviarCrear(item, uid) {
-  let fotoUrl = null;
-  if (item.tieneFoto) {
-    const f = await leerFoto(item.idCliente);
-    if (f) {
-      const { blob, mime, ext } = dataUrlABlob(f.dataUrl);
-      const ruta = `${uid}/${item.idCliente}.${ext}`;
-      const { error } = await supabase.storage.from(BUCKET).upload(ruta, blob, { contentType: mime, upsert: false });
-      if (!error || /already exists|duplicate/i.test(error.message)) fotoUrl = ruta;
-      else if (clasificar(error) === 'red') return { error, status: 0 };
-    }
+// ---------- Subida de evidencia a Telegram (sala de staff) ----------
+async function subirEvidenciaTelegram(item) {
+  const fotoLocal = item.tieneFoto ? await leerFoto(item.idCliente) : null;
+  const videoArchivo = videosPendientes.get(item.idCliente) || null;
+  if (!fotoLocal?.dataUrl && !videoArchivo) {
+    return { photo_file_id: null, video_file_id: null };
   }
 
-  let videoUrl = null;
-  const videoArchivo = videosPendientes.get(item.idCliente);
+  const { data } = await supabase.auth.getSession();
+  const token = data?.session?.access_token;
+  if (!token) {
+    return { error: { message: 'Tu sesión expiró. Vuelve a iniciar sesión.' }, status: 401 };
+  }
+
+  const form = new FormData();
+  form.append(
+    'caption',
+    `Reporte ${item.datos.canton} · ${item.datos.sector} (${item.idCliente.slice(0, 8)})`
+  );
+
+  if (fotoLocal?.dataUrl) {
+    const { blob, ext } = dataUrlABlob(fotoLocal.dataUrl);
+    form.append('foto', blob, `${item.idCliente}.${ext || 'jpg'}`);
+  }
+
   if (videoArchivo) {
     const ext = extVideo(videoArchivo);
-    const rutaVideo = `${uid}/${item.idCliente}-video.${ext}`;
-    const { error } = await supabase.storage.from(BUCKET).upload(rutaVideo, videoArchivo, {
-      contentType: videoArchivo.type || `video/${ext}`,
-      upsert: false,
+    form.append('video', videoArchivo, videoArchivo.name || `${item.idCliente}-video.${ext}`);
+  }
+
+  let res;
+  try {
+    res = await fetch(ENDPOINT_SUBIDA_TELEGRAM, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
     });
-    if (!error || /already exists|duplicate/i.test(error.message)) videoUrl = rutaVideo;
-    else if (clasificar(error) === 'red') return { error, status: 0 };
+  } catch (err) {
+    return { error: err || { message: MSG_SIN_RED }, status: 0 };
+  }
+
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => null);
+    return {
+      error: { message: errJson?.error || 'No se pudo subir la evidencia a Telegram.' },
+      status: res.status,
+    };
+  }
+
+  return res.json();
+}
+
+// ---------- Sincronización de la cola (FIFO) ----------
+async function enviarCrear(item, uid) {
+  const subida = await subirEvidenciaTelegram(item);
+  if (subida?.error) {
+    return { error: subida.error, status: subida.status ?? 0 };
   }
 
   const fila = {
     ...aFila(item.datos),
-    foto_url: fotoUrl,
-    ...(videoUrl ? { video_url: videoUrl } : {}),
+    foto_url: null,
+    video_url: null,
+    photo_file_id: subida?.photo_file_id || null,
+    video_file_id: subida?.video_file_id || null,
     creado: item.ts,
     creado_por: uid,
     id_cliente: item.idCliente,
@@ -603,12 +642,13 @@ export function reintentarRechazados() {
   return sincronizarCola();
 }
 
+export const tieneEvidenciaReporte = (r) =>
+  Boolean(r?.photoFileId || r?.videoFileId || r?.photo_file_id || r?.video_file_id || r?.fotoUrl || r?.foto_url);
+
 export async function urlFoto(r) {
   try {
     if (r.pendienteCreacion) return r.tieneFotoLocal ? (await leerFoto(r.idCliente))?.dataUrl || null : null;
-    if (!r.fotoUrl) return null;
-    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(r.fotoUrl, 3600);
-    return error ? null : data?.signedUrl || null;
+    return null;
   } catch {
     return null;
   }
@@ -616,10 +656,7 @@ export async function urlFoto(r) {
 
 export async function urlVideo(r) {
   try {
-    if (r.pendienteCreacion) return null;
-    if (!r.videoUrl) return null;
-    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(r.videoUrl, 3600);
-    return error ? null : data?.signedUrl || null;
+    return null;
   } catch {
     return null;
   }
