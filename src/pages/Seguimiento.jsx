@@ -591,6 +591,9 @@ export default function Seguimiento() {
                 <ul className="mt-3 space-y-2.5">
                   {ayudas.map((a) => {
                     const ocupada = eliminandoId === a.id || guardando;
+                    const puedeGestionarAyuda =
+                      puedeRegistrar &&
+                      (usuario?.rol === 'admin' || a.registradoPor === usuario?.id);
                     return (
                       <li key={a.id} className="rounded-xl border border-slate-200 p-3 text-sm">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -634,7 +637,7 @@ export default function Seguimiento() {
                             {a.observaciones ? <i>{a.observaciones}</i> : null}
                           </p>
                         )}
-                        {puedeRegistrar && (
+                        {puedeGestionarAyuda && (
                           <div className="mt-2.5 flex justify-end gap-2 border-t border-slate-100 pt-2">
                             <button
                               type="button"

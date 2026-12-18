@@ -74,7 +74,7 @@ export async function listarAyudas(reporteId) {
   const { data, error, status } = await supabase
     .from('ayudas')
     .select(
-      'id, detalle, beneficiarios, observaciones, entregado_en, entidad_id, entidades_ayuda(nombre, tipo), ayuda_items(id, categoria, producto, cantidad, unidad, presentacion)'
+      'id, detalle, beneficiarios, observaciones, entregado_en, entidad_id, registrado_por, entidades_ayuda(nombre, tipo), ayuda_items(id, categoria, producto, cantidad, unidad, presentacion)'
     )
     .eq('reporte_id', reporteId)
     .order('entregado_en', { ascending: false });
@@ -90,6 +90,7 @@ export async function listarAyudas(reporteId) {
       observaciones: a.observaciones,
       entregadoEn: a.entregado_en,
       entidadId: a.entidad_id,
+      registradoPor: a.registrado_por,
       entidad: a.entidades_ayuda?.nombre || '—',
       entidadTipo: a.entidades_ayuda?.tipo || null,
       items: (a.ayuda_items || []).map((i) => ({
