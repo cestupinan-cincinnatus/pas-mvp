@@ -140,8 +140,9 @@ function desdeFila(f) {
     estado: f.estado,
     fotoUrl: f.foto_url ?? null,
     videoUrl: f.video_url ?? null,
-    photoFileId: f.photo_file_id ?? null,
-    videoFileId: f.video_file_id ?? null,
+    telegramPhotoFileId: f.telegram_photo_file_id ?? null,
+    telegramVideoFileId: f.telegram_video_file_id ?? null,
+    telegramMessageId: f.telegram_message_id ?? null,
     creado: f.creado,
     creadoPor: f.creado_por,
     edicionHabilitada: f.edicion_habilitada,
@@ -183,8 +184,9 @@ function itemAReporte(i) {
     estado: 'pendiente',
     fotoUrl: null,
     videoUrl: null,
-    photoFileId: null,
-    videoFileId: null,
+    telegramPhotoFileId: null,
+    telegramVideoFileId: null,
+    telegramMessageId: null,
     tieneFotoLocal: i.tieneFoto,
     tieneVideoLocal: i.tieneVideo,
     creado: i.ts,
@@ -337,7 +339,7 @@ async function subirEvidenciaTelegram(item) {
   const fotoLocal = item.tieneFoto ? await leerFoto(item.idCliente) : null;
   const videoArchivo = videosPendientes.get(item.idCliente) || null;
   if (!fotoLocal?.dataUrl && !videoArchivo) {
-    return { photo_file_id: null, video_file_id: null };
+    return { photo_file_id: null, video_file_id: null, telegram_message_id: null };
   }
 
   const { data } = await supabase.auth.getSession();
@@ -395,8 +397,9 @@ async function enviarCrear(item, uid) {
     ...aFila(item.datos),
     foto_url: null,
     video_url: null,
-    photo_file_id: subida?.photo_file_id || null,
-    video_file_id: subida?.video_file_id || null,
+    telegram_photo_file_id: subida?.photo_file_id || null,
+    telegram_video_file_id: subida?.video_file_id || null,
+    telegram_message_id: subida?.telegram_message_id ?? null,
     creado: item.ts,
     creado_por: uid,
     id_cliente: item.idCliente,
@@ -643,23 +646,26 @@ export function reintentarRechazados() {
 }
 
 export const tieneEvidenciaReporte = (r) =>
-  Boolean(r?.photoFileId || r?.videoFileId || r?.photo_file_id || r?.video_file_id || r?.fotoUrl || r?.foto_url);
+  Boolean(
+    r?.telegramPhotoFileId ||
+      r?.telegramVideoFileId ||
+      r?.telegram_photo_file_id ||
+      r?.telegram_video_file_id ||
+      r?.fotoUrl ||
+      r?.videoUrl
+  );
 
 export async function urlFoto(r) {
   try {
-    if (r.pendienteCreacion) return r.tieneFotoLocal ? (await leerFoto(r.idCliente))?.dataUrl || null : null;
+    if (r?.pendienteCreacion) return r.tieneFotoLocal ? (await leerFoto(r.idCliente))?.dataUrl || null : null;
     return null;
   } catch {
     return null;
   }
 }
 
-export async function urlVideo(r) {
-  try {
-    return null;
-  } catch {
-    return null;
-  }
+export async function urlVideo() {
+  return null;
 }
 
 export const etiquetaReporte = (r) => r.codigo || `TMP-${String(r.idCliente || r.id).replace(/^tmp-/, '').slice(0, 8).toUpperCase()}`;
@@ -699,3 +705,4 @@ export const ETIQUETA_VULNERABLE = {
   discapacidad: 'Personas con discapacidad',
   embarazadas: 'Embarazadas',
 };
+
