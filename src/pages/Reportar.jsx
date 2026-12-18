@@ -9,9 +9,11 @@ import {
   edicionesRestantes,
   ETIQUETA_VULNERABLE,
   etiquetaReporte,
+  MAX_VIDEO_BYTES,
   puedeEditar,
   solicitarEdicion,
   urlFoto,
+  urlVideo,
 } from '../lib/reportes.js';
 import { CANTONES_OPCIONES, CANTON_POR_DEFECTO } from '../lib/cantones.js';
 import { obtenerParroquiasCanton, PARROQUIAS_GUAYAQUIL_LISTA } from '../lib/parroquiasGuayaquil.js';
@@ -108,6 +110,9 @@ export default function Reportar() {
   const [foto, setFoto] = useState(null); // { dataUrl, bytes, original }
   const [fotoExistenteUrl, setFotoExistenteUrl] = useState(null);
   const [fotoMsg, setFotoMsg] = useState('');
+  const [video, setVideo] = useState(null); // { file, url, tamanoMB }
+  const [videoExistenteUrl, setVideoExistenteUrl] = useState(null);
+  const [videoMsg, setVideoMsg] = useState('');
   const [errores, setErrores] = useState({});
   const [enviando, setEnviando] = useState(false);
   const [guardado, setGuardado] = useState(null);
@@ -122,8 +127,17 @@ export default function Reportar() {
     urlFoto(reporteEdicion).then((u) => {
       if (activo && u) setFotoExistenteUrl(u);
     });
+    urlVideo(reporteEdicion).then((u) => {
+      if (activo && u) setVideoExistenteUrl(u);
+    });
     return () => { activo = false; };
   }, [reporteEdicion]);
+
+  useEffect(() => {
+    return () => {
+      if (video?.url) URL.revokeObjectURL(video.url);
+    };
+  }, [video]);
 
   const set = (k, v) => {
     setF((p) => ({ ...p, [k]: v }));
@@ -180,6 +194,30 @@ export default function Reportar() {
     } catch {
       setFotoMsg('No se pudo procesar la imagen. Intenta con otra.');
     }
+  };
+
+  const onVideo = (e) => {
+    const a = e.target.files?.[0];
+    if (!a) return;
+    if (!a.type.startsWith('video/')) {
+      setVideoMsg('Selecciona un archivo de video válido.');
+      return;
+    }
+    if (a.size > MAX_VIDEO_BYTES) {
+      setVideoMsg(`El video supera el límite de ${Math.round(MAX_VIDEO_BYTES / (1024 * 1024))} MB.`);
+      return;
+    }
+    if (video?.url) URL.revokeObjectURL(video.url);
+    const url = URL.createObjectURL(a);
+    const tamanoMB = (a.size / (1024 * 1024)).toFixed(1);
+    setVideo({ file: a, url, tamanoMB });
+    setVideoMsg(`${a.name} (${tamanoMB} MB)`);
+  };
+
+  const quitarVideo = () => {
+    if (video?.url) URL.revokeObjectURL(video.url);
+    setVideo(null);
+    setVideoMsg('');
   };
 
   const validar = () => {
@@ -241,7 +279,10 @@ export default function Reportar() {
           esEdicion: true,
         });
       } else {
-        const res = await crearReporte(usuario, payload, foto ? { dataUrl: foto.dataUrl } : null);
+        const res = await crearReporte(usuario, payload, {
+          foto: foto ? { dataUrl: foto.dataUrl } : null,
+          video,
+        });
         if (!res?.ok) {
           setErrores({ form: res?.error || 'No se pudo guardar el reporte.' });
           return;
@@ -283,6 +324,8 @@ export default function Reportar() {
     setFoto(null);
     setFotoExistenteUrl(null);
     setFotoMsg('');
+    quitarVideo();
+    setVideoExistenteUrl(null);
     setGpsMsg('');
     setErrores({});
     setGuardado(null);
@@ -671,19 +714,25 @@ export default function Reportar() {
           </div>
         </section>
 
-        {/* Foto */}
+        {/* Foto y video */}
         {!esEdicion && (
-          <section className="space-y-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+          <section className="space-y-4 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
             <h2 className="text-lg font-black">
-              4 · Evidencia fotográfica <span className="text-sm font-semibold text-slate-500">(opcional)</span>
+              4 · Evidencia fotográfica y de video <span className="text-sm font-semibold text-slate-500">(opcional)</span>
             </h2>
-            <label className="btn-claro w-full cursor-pointer">
-              📷 Tomar o elegir foto
-              <input type="file" accept="image/*" capture="environment" className="sr-only" onChange={onFoto} />
-            </label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="btn-claro w-full cursor-pointer">
+                📷 Tomar o elegir foto
+                <input type="file" accept="image/*" capture="environment" className="sr-only" onChange={onFoto} />
+              </label>
+              <label className="btn-claro w-full cursor-pointer">
+                🎥 Grabar o elegir video
+                <input type="file" accept="video/*" capture="environment" className="sr-only" onChange={onVideo} />
+              </label>
+            </div>
             {fotoMsg && (
               <p className="text-sm font-semibold text-slate-700" role="status">
-                Compresión: {fotoMsg}
+                Foto: {fotoMsg}
               </p>
             )}
             {foto && (
@@ -701,13 +750,35 @@ export default function Reportar() {
                 </button>
               </div>
             )}
+            {videoMsg && (
+              <p className="text-sm font-semibold text-slate-700" role="status">
+                Video: {videoMsg}
+              </p>
+            )}
+            {video && (
+              <div className="relative">
+                <video src={video.url} controls className="max-h-64 w-full rounded-xl bg-black object-cover" />
+                <button
+                  type="button"
+                  onClick={quitarVideo}
+                  className="absolute right-2 top-2 rounded-lg bg-pizarra/90 px-3 py-2 text-sm font-bold text-white"
+                >
+                  Quitar video
+                </button>
+              </div>
+            )}
           </section>
         )}
 
-        {esEdicion && fotoExistenteUrl && (
-          <section className="space-y-2 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
-            <h2 className="text-base font-black">Evidencia fotográfica actual</h2>
-            <img src={fotoExistenteUrl} alt="Evidencia del reporte" className="max-h-64 w-full rounded-xl object-cover" />
+        {esEdicion && (fotoExistenteUrl || videoExistenteUrl) && (
+          <section className="space-y-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+            <h2 className="text-base font-black">Evidencia actual</h2>
+            {fotoExistenteUrl && (
+              <img src={fotoExistenteUrl} alt="Evidencia del reporte" className="max-h-64 w-full rounded-xl object-cover" />
+            )}
+            {videoExistenteUrl && (
+              <video src={videoExistenteUrl} controls className="max-h-64 w-full rounded-xl bg-black object-cover" />
+            )}
           </section>
         )}
       </form>

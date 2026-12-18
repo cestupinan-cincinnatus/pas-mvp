@@ -14,6 +14,7 @@ const MSG_SIN_RED = 'Sin conexión. Inténtalo de nuevo cuando tengas señal.';
 const TAMANO_LOTE = 1000;
 const MAX_FILAS_LOTE = 10000;
 const COOLDOWN_RECARGA_MS = 10000;
+export const MAX_VIDEO_BYTES = 25 * 1024 * 1024; // 25 MB para cuidar cuotas en MVP
 
 // camelCase (JS) -> snake_case (columnas de public.reportes). Solo campos de contenido.
 const CAMPOS = {
@@ -32,6 +33,9 @@ const CAMPOS = {
 };
 const ORDEN_VULNERABLES = ['mayores', 'ninos', 'discapacidad', 'embarazadas'];
 
+// Cache temporal en memoria para videos elegidos antes de sincronizar
+const videosPendientes = new Map();
+
 // ---------- Utilidades ----------
 function uuid() {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
@@ -44,6 +48,14 @@ function uuid() {
 }
 
 const sinRed = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+
+function extVideo(archivo) {
+  const mime = String(archivo?.type || '').toLowerCase();
+  if (mime.includes('webm')) return 'webm';
+  if (mime.includes('quicktime') || mime.includes('mov')) return 'mov';
+  if (mime.includes('ogg')) return 'ogv';
+  return 'mp4';
+}
 
 // 'red' (reintentar luego) | 'sesion' (reintentar luego) | 'rechazo' (el servidor dijo que no)
 function clasificar(error, status) {
@@ -126,6 +138,7 @@ function desdeFila(f) {
     prioridad: f.prioridad,
     estado: f.estado,
     fotoUrl: f.foto_url,
+    videoUrl: f.video_url ?? null,
     creado: f.creado,
     creadoPor: f.creado_por,
     edicionHabilitada: f.edicion_habilitada,
@@ -166,7 +179,9 @@ function itemAReporte(i) {
     prioridad: prioridadDe(i.datos),
     estado: 'pendiente',
     fotoUrl: null,
+    videoUrl: null,
     tieneFotoLocal: i.tieneFoto,
+    tieneVideoLocal: i.tieneVideo,
     creado: i.ts,
     creadoPor: i.uid,
     edicionHabilitada: true,
@@ -325,9 +340,24 @@ async function enviarCrear(item, uid) {
       else if (clasificar(error) === 'red') return { error, status: 0 };
     }
   }
+
+  let videoUrl = null;
+  const videoArchivo = videosPendientes.get(item.idCliente);
+  if (videoArchivo) {
+    const ext = extVideo(videoArchivo);
+    const rutaVideo = `${uid}/${item.idCliente}-video.${ext}`;
+    const { error } = await supabase.storage.from(BUCKET).upload(rutaVideo, videoArchivo, {
+      contentType: videoArchivo.type || `video/${ext}`,
+      upsert: false,
+    });
+    if (!error || /already exists|duplicate/i.test(error.message)) videoUrl = rutaVideo;
+    else if (clasificar(error) === 'red') return { error, status: 0 };
+  }
+
   const fila = {
     ...aFila(item.datos),
     foto_url: fotoUrl,
+    ...(videoUrl ? { video_url: videoUrl } : {}),
     creado: item.ts,
     creado_por: uid,
     id_cliente: item.idCliente,
@@ -351,7 +381,10 @@ async function enviar(item, uid) {
     return 'seguir';
   }
   quitarDeCola(item.clave);
-  if (item.tipo === 'crear') borrarFoto(item.idCliente);
+  if (item.tipo === 'crear') {
+    borrarFoto(item.idCliente);
+    videosPendientes.delete(item.idCliente);
+  }
   reemplazar(r.data);
   return 'seguir';
 }
@@ -379,7 +412,6 @@ export async function sincronizarCola() {
     sincronizando = false;
     emitir();
   }
-  // Solo fuerza recarga si no se actualizaron registros en memoria o si había cambios previos
   if (enviados === 0 && !listo) {
     await recargar({ forzar: true });
   }
@@ -427,17 +459,42 @@ export function iniciarSincronizacion(u) {
 }
 
 // ---------- Operaciones ----------
-export async function crearReporte(usuario, datos, foto) {
+export async function crearReporte(usuario, datos, evidencia) {
   const uid = usuario?.id;
   if (!uid) return { ok: false, error: 'Sesión no válida. Inicia sesión de nuevo.' };
+
+  const foto = evidencia?.foto || (evidencia?.dataUrl ? evidencia : null);
+  const video = evidencia?.video || null;
+
+  if (video && sinRed()) {
+    return { ok: false, error: 'Subir videos requiere conexión a internet. Guarda el reporte con foto sin conexión.' };
+  }
+
   const idCliente = uuid();
   const ts = new Date().toISOString();
   const tieneFoto = Boolean(foto?.dataUrl);
+  const tieneVideo = Boolean(video?.file);
   if (tieneFoto) await guardarFoto(idCliente, uid, foto.dataUrl);
+  if (tieneVideo) videosPendientes.set(idCliente, video.file);
+
   try {
-    mutarCola((c) => [...c, { clave: idCliente, tipo: 'crear', uid, idCliente, datos: normalizarDatos(datos), tieneFoto, ts, error: '' }]);
+    mutarCola((c) => [
+      ...c,
+      {
+        clave: idCliente,
+        tipo: 'crear',
+        uid,
+        idCliente,
+        datos: normalizarDatos(datos),
+        tieneFoto,
+        tieneVideo,
+        ts,
+        error: '',
+      },
+    ]);
   } catch {
     borrarFoto(idCliente);
+    videosPendientes.delete(idCliente);
     return { ok: false, error: 'No hay espacio en el dispositivo para guardar el reporte.' };
   }
   emitir();
@@ -532,7 +589,10 @@ export function descartarItem(clave) {
   const item = leerCola().find((i) => i.clave === clave && i.error);
   if (!item) return;
   quitarDeCola(clave);
-  if (item.tipo === 'crear') borrarFoto(item.idCliente);
+  if (item.tipo === 'crear') {
+    borrarFoto(item.idCliente);
+    videosPendientes.delete(item.idCliente);
+  }
   emitir();
 }
 
@@ -548,6 +608,17 @@ export async function urlFoto(r) {
     if (r.pendienteCreacion) return r.tieneFotoLocal ? (await leerFoto(r.idCliente))?.dataUrl || null : null;
     if (!r.fotoUrl) return null;
     const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(r.fotoUrl, 3600);
+    return error ? null : data?.signedUrl || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function urlVideo(r) {
+  try {
+    if (r.pendienteCreacion) return null;
+    if (!r.videoUrl) return null;
+    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(r.videoUrl, 3600);
     return error ? null : data?.signedUrl || null;
   } catch {
     return null;
