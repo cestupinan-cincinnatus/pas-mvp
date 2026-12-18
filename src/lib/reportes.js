@@ -3,7 +3,7 @@
 //   y se envían en orden (FIFO) al volver la conexión.
 // - Las ediciones del mismo reporte se fusionan en una sola (cuenta como 1 edición en el servidor).
 // - Prioridad, código y contadores de ediciones los fija el servidor (triggers SQL).
-// - Evidencias (foto/video) se suben a Telegram vía /api/telegram/subir-evidencia-reportes.
+// - Evidencias (foto/video) se suben a Telegram vía /api/telegram/publicar-evidencia-reportes.
 import { useSyncExternalStore } from 'react';
 import { supabase } from './supabase.js';
 import { calcularPrioridadPAS, META_PRIORIDAD } from './prioridad.js';
@@ -396,7 +396,6 @@ async function enviarCrear(item, uid) {
   const fila = {
     ...aFila(item.datos),
     foto_url: null,
-    video_url: null,
     telegram_photo_file_id: subida?.photo_file_id || null,
     telegram_video_file_id: subida?.video_file_id || null,
     telegram_message_id: subida?.telegram_message_id ?? null,
@@ -705,4 +704,3 @@ export const ETIQUETA_VULNERABLE = {
   discapacidad: 'Personas con discapacidad',
   embarazadas: 'Embarazadas',
 };
-
