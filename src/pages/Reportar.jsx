@@ -246,10 +246,13 @@ export default function Reportar() {
       return;
     }
 
-    const sectorCompleto = f.parroquia ? `${f.parroquia} · ${f.sector.trim()}` : f.sector.trim();
+    const parroquiaLimpia = f.parroquia ? f.parroquia.trim() : null;
+    const sectorLimpio = f.sector.trim();
+    const sectorCompleto = parroquiaLimpia ? `${parroquiaLimpia} · ${sectorLimpio}` : sectorLimpio;
 
     const payload = {
       canton: f.canton,
+      parroquia: parroquiaLimpia,
       sector: sectorCompleto,
       lat: pos[0],
       lon: pos[1],
@@ -815,3 +818,4 @@ export default function Reportar() {
     </div>
   );
 }
+
