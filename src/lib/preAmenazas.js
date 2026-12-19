@@ -69,7 +69,7 @@ export async function cargarPreAmenazas({ incluirCerradas = true } = {}) {
     let query = supabase
       .from('pre_amenazas')
       .select(
-        'id, id_cliente, codigo, origen, telegram_chat_id, telegram_message_id, telegram_usuario, canal_publico_message_id, staff_message_id, canton, sector, referencia, lat, lon, afectacion, nivel_riesgo, riesgo_brigadas, nombres, cedula, contacto, telefono, relato, foto_url, photo_file_id, video_file_id, prioridad_sugerida, estado, motivo_descarte, revisado_por, revisado_en, creado_por, creado'
+        'id, id_cliente, codigo, origen, telegram_chat_id, telegram_message_id, telegram_usuario, canal_publico_message_id, staff_message_id, canton, parroquia, sector, referencia, lat, lon, afectacion, nivel_riesgo, riesgo_brigadas, nombres, cedula, contacto, telefono, relato, foto_url, photo_file_id, video_file_id, prioridad_sugerida, estado, motivo_descarte, revisado_por, revisado_en, creado_por, creado'
       )
       .order('creado', { ascending: false });
 
@@ -94,6 +94,7 @@ export async function crearPreAmenazaOperador(datos, usuario, archivo = null) {
 
   const afectacion = String(datos.afectacion || '').trim().slice(0, 180);
   const canton = String(datos.canton || 'Guayaquil').trim().slice(0, 60);
+  const parroquia = String(datos.parroquia || '').trim().slice(0, 80) || null;
   const sector = String(datos.sector || '').trim().slice(0, 150);
   const referencia = String(datos.referencia || '').trim().slice(0, 150) || null;
   const lat = Number(datos.lat);
@@ -136,6 +137,7 @@ export async function crearPreAmenazaOperador(datos, usuario, archivo = null) {
   const fila = {
     origen: 'operador_web',
     canton,
+    parroquia,
     sector,
     referencia,
     lat,
