@@ -267,7 +267,8 @@ export default function Seguimiento() {
           <div>
             <h1 className="text-2xl font-black">Seguimiento · {etiquetaReporte(reporte)}</h1>
             <p className="text-slate-600">
-              {reporte.canton} · {reporte.sector}
+              {reporte.canton}
+              {reporte.parroquia ? ` · ${reporte.parroquia}` : ''} · {reporte.sector}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -309,6 +310,7 @@ export default function Seguimiento() {
         >
           <h2 className="text-sm font-black uppercase tracking-wide text-slate-500">Datos del triaje</h2>
           <div className="mt-3 grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
+            <Dato etiqueta="Parroquia">{reporte.parroquia || 'Sin parroquia'}</Dato>
             <Dato etiqueta="Contacto">{reporte.contacto || '—'}</Dato>
             <Dato etiqueta="Teléfono">
               {reporte.telefono ? <a href={`tel:${reporte.telefono}`} className="text-sky-700 underline">{reporte.telefono}</a> : '—'}
