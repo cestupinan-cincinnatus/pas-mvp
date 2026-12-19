@@ -5,12 +5,12 @@ const CLAVE_CACHE_PRE_ALERTAS = 'pas.pre_alertas.cache.v1';
 
 export const ETIQUETA_ESTADO_PRE_ALERTA = {
   pendiente_revision: 'Pendiente de revisión',
-  en_triaje: 'En triaje',
-  confirmada: 'Confirmada',
+  en_triaje: 'En verificación',
+  confirmada: 'Confirmada como reporte',
   descartada: 'Descartada',
 };
 
-// Las pre-alertas traen datos personales (cédula, teléfono): NO se guardan en el navegador.
+// Por privacidad de datos de contacto, no se persiste caché en localStorage.
 try {
   localStorage.removeItem(CLAVE_CACHE_PRE_ALERTAS);
 } catch {
@@ -25,14 +25,13 @@ function emitir(nuevaLista) {
   suscriptores.forEach((fn) => fn(snapshot));
 }
 
-export function puedeRevertirPreAlerta(preAlerta, usuario) {
-  if (!preAlerta || preAlerta.estado !== 'descartada' || !usuario?.id) {
+export function puedeRevertirPreAlerta(item, usuario) {
+  if (!item || item.estado !== 'descartada' || !usuario?.id) {
     return false;
   }
-  return usuario.rol === 'admin' || preAlerta.revisado_por === usuario.id;
+  return usuario.rol === 'admin' || item.revisado_por === usuario.id;
 }
 
-/** Llamar al cerrar sesión para no dejar datos personales en memoria. */
 export function limpiarPreAlertas() {
   emitir([]);
 }
@@ -42,7 +41,7 @@ export async function cargarPreAlertas({ incluirCerradas = true } = {}) {
     let query = supabase
       .from('pre_alertas')
       .select(
-        'id, id_cliente, codigo, telegram_chat_id, telegram_message_id, telegram_usuario, canton, sector, referencia, lat, lon, contacto, telefono, relato, foto_url, personas_estimadas, nivel_agua_estimado, estado_vivienda_estimado, personas_atrapadas, vulnerables_estimados, prioridad_sugerida, estado, motivo_descarte, revisado_por, revisado_en, reporte_id, creado, nombres, cedula, tipo_inmueble, tiene_mascotas, tiene_vulnerables, photo_file_id, video_file_id'
+        'id, id_cliente, codigo, origen, telegram_chat_id, telegram_message_id, telegram_usuario, canton, parroquia, sector, referencia, lat, lon, nombres, cedula, contacto, telefono, personas_estimadas, nivel_agua_estimado, estado_vivienda_estimado, personas_atrapadas, vulnerables_estimados, tipo_inmueble, tiene_mascotas, relato, foto_url, photo_file_id, video_file_id, prioridad_sugerida, estado, motivo_descarte, revisado_por, revisado_en, reporte_id, creado'
       )
       .order('creado', { ascending: false });
 
@@ -104,13 +103,12 @@ export async function descartarPreAlerta(id, motivo, usuario = null) {
   return data;
 }
 
-/** Revierte una pre-alerta descartada a pendiente_revision (solo admin o quien la descartó). */
-export async function revertirPreAlertaAPendiente(id, usuario = null, preAlertaActual = null) {
+export async function revertirPreAlertaAPendiente(id, usuario = null, itemActual = null) {
   if (!usuario?.id) {
     throw new Error('Debes tener una sesión activa para restablecer una pre-alerta.');
   }
 
-  const registro = preAlertaActual || snapshot.find((x) => x.id === id) || null;
+  const registro = itemActual || snapshot.find((x) => x.id === id) || null;
   if (registro && !puedeRevertirPreAlerta(registro, usuario)) {
     throw new Error(
       'Solo el administrador o el operador que descartó esta pre-alerta puede restablecerla.'
@@ -139,67 +137,74 @@ export async function revertirPreAlertaAPendiente(id, usuario = null, preAlertaA
   return data;
 }
 
-/** Borra definitivamente una pre-alerta falsa (no se permite si ya fue confirmada). */
 export async function eliminarPreAlerta(id) {
-  const { data, error } = await supabase.from('pre_alertas').delete().eq('id', id).select('id');
+  const { data, error } = await supabase
+    .from('pre_alertas')
+    .delete()
+    .eq('id', id)
+    .eq('estado', 'descartada')
+    .select('id');
+
   if (error) throw error;
   if (!data || data.length === 0) {
-    throw new Error('No se pudo eliminar (¿ya fue confirmada o no tienes permiso?).');
+    throw new Error('Solo se pueden eliminar pre-alertas descartadas (o sin permiso).');
   }
   await cargarPreAlertas({ incluirCerradas: true });
   return true;
 }
 
-/**
- * Promueve una pre-alerta validada a reporte oficial en public.reportes
- * y vincula el reporte_id resultante en public.pre_alertas.
- */
 export async function confirmarPreAlertaComoReporte(preAlerta, datosTriaje, usuario) {
   if (!usuario?.id) {
-    throw new Error('Debes tener una sesión activa para confirmar pre-alertas.');
+    throw new Error('Debes tener una sesión activa para confirmar una pre-alerta.');
   }
 
-  const personas = Number(datosTriaje.personas ?? preAlerta.personas_estimadas ?? 1);
-  if (!Number.isInteger(personas) || personas < 1) {
-    throw new Error('La cantidad de personas debe ser un número entero mayor o igual a 1.');
-  }
+  const idCliente =
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `pre-${preAlerta.id}-${Date.now()}`;
+
+  const parroquiaResuelta =
+    String(datosTriaje?.parroquia ?? preAlerta?.parroquia ?? '')
+      .trim()
+      .slice(0, 80) || null;
+
+  const sectorLimpio = String(datosTriaje.sector || preAlerta.sector || '').trim();
+  const sectorConParroquia =
+    parroquiaResuelta && !sectorLimpio.startsWith(`${parroquiaResuelta} · `)
+      ? `${parroquiaResuelta} · ${sectorLimpio}`
+      : sectorLimpio;
 
   const nuevoReporte = {
-    canton: String(datosTriaje.canton ?? preAlerta.canton ?? '').trim(),
-    sector: String(datosTriaje.sector ?? preAlerta.sector ?? '').trim(),
+    canton: String(datosTriaje.canton || preAlerta.canton || 'Guayaquil').trim(),
+    parroquia: parroquiaResuelta,
+    sector: sectorConParroquia,
     lat: Number(datosTriaje.lat ?? preAlerta.lat),
     lon: Number(datosTriaje.lon ?? preAlerta.lon),
-    contacto: String(
-      datosTriaje.contacto ?? preAlerta.contacto ?? preAlerta.telegram_usuario ?? 'Vecino Telegram'
-    ).trim(),
-    telefono: String(datosTriaje.telefono ?? preAlerta.telefono ?? 'Sin teléfono').trim(),
-    personas,
-    nivel_agua: datosTriaje.nivel_agua ?? preAlerta.nivel_agua_estimado ?? 'patio_calle',
-    estado_vivienda: datosTriaje.estado_vivienda ?? preAlerta.estado_vivienda_estimado ?? 'sin_dano',
-    personas_atrapadas: Boolean(datosTriaje.personas_atrapadas ?? preAlerta.personas_atrapadas ?? false),
-    vulnerables: Array.isArray(datosTriaje.vulnerables)
-      ? datosTriaje.vulnerables
-      : preAlerta.vulnerables_estimados || [],
-    prioridad: datosTriaje.prioridad ?? preAlerta.prioridad_sugerida ?? 'amarillo',
-    estado: 'pendiente',
-    foto_url: null,
-    observaciones:
-      typeof datosTriaje.observaciones === 'string' && datosTriaje.observaciones.trim()
-        ? datosTriaje.observaciones.trim().slice(0, 500)
+    contacto: String(datosTriaje.contacto || preAlerta.contacto || 'Vecino Telegram').trim(),
+    telefono: String(datosTriaje.telefono || preAlerta.telefono || 'Sin teléfono').trim(),
+    personas: Math.max(1, Number(datosTriaje.personas ?? preAlerta.personas_estimadas ?? 1)),
+    nivel_agua: datosTriaje.nivel_agua || preAlerta.nivel_agua_estimado || 'patio_calle',
+    estado_vivienda: datosTriaje.estado_vivienda || preAlerta.estado_vivienda_estimado || 'sin_dano',
+    personas_atrapadas: Boolean(datosTriaje.personas_atrapadas),
+    vulnerables: Array.isArray(datosTriaje.vulnerables) ? datosTriaje.vulnerables : [],
+    observaciones: datosTriaje.observaciones
+      ? String(datosTriaje.observaciones).trim().slice(0, 500)
+      : preAlerta.relato
+        ? `Pre-alerta Telegram: ${String(preAlerta.relato).slice(0, 440)}`
         : null,
-    tipo_inmueble: preAlerta.tipo_inmueble || null,
-    tiene_mascotas: preAlerta.tiene_mascotas === true,
+    estado: 'pendiente',
+    foto_url: preAlerta.foto_url || null,
+    telegram_photo_file_id: preAlerta.photo_file_id || null,
+    telegram_video_file_id: preAlerta.video_file_id || null,
+    telegram_message_id: preAlerta.telegram_message_id ?? null,
     creado_por: usuario.id,
+    id_cliente: idCliente,
   };
-
-  if (!nuevoReporte.canton || !nuevoReporte.sector) {
-    throw new Error('Cantón y sector son obligatorios para generar el reporte oficial.');
-  }
 
   const { data: reporteCreado, error: errReporte } = await supabase
     .from('reportes')
     .insert(nuevoReporte)
-    .select('id, codigo')
+    .select()
     .single();
 
   if (errReporte) throw errReporte;
