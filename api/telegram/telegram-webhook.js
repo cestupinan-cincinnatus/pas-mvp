@@ -177,7 +177,7 @@ const NOTA_INICIAL_AMENAZA = [
   '• Los datos de contacto se usan para verificación interna; el aviso comunitario solo publica la ubicación y el riesgo una vez confirmada.',
   '',
   '🔎 <b>Paso 1:</b> Escribe con tus palabras <b>qué peligro o afectación externa estás viendo</b> (mín. 3 caracteres).',
-  '<i>Ejemplos: poste de luz caído, cable eléctrico suelto, explosión o chispas en transformador, hueco o socavón profundo en la vía, árbol caído bloqueando el paso.</i>',
+  '<i>Ejemplos: poste de luz caído, cable eléctrico suelto, explosión o chispas en transformador, hueco o socavón en la vía, árbol caído bloqueando el paso.</i>',
 ].join('\n');
 
 // ---------- Teclados ----------
@@ -187,7 +187,6 @@ const menuInicio = () => {
     [{ text: '⚠️ Reportar pre-amenaza (poste, cable, hueco)', callback_data: 'start_amenaza' }],
   ];
   if (urlOk(INFO_URL)) filas.push([{ text: '🌐 Página informativa', url: INFO_URL }]);
-  if (urlOk(EMERGENCY_URL)) filas.push([{ text: '🆘 Directorio de emergencia', url: EMERGENCY_URL }]);
   return { inline_keyboard: filas };
 };
 
@@ -875,6 +874,7 @@ async function confirmarAlerta(cq, chatId, telegram_usuario) {
         : 'amarillo';
 
   const fila = {
+    origen: 'telegram',
     telegram_chat_id: chatId,
     telegram_message_id: cq.message?.message_id || null,
     telegram_usuario: d.telegram_usuario || telegram_usuario,
