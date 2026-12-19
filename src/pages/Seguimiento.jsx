@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { LogoPAS, NombrePAS, InsigniaPrioridad } from '../components/Marca.jsx';
+import ModalEvidencia from '../components/ModalEvidencia.jsx';
 import { META_PRIORIDAD } from '../lib/prioridad.js';
 import { useAuth } from '../lib/auth.js';
 import {
@@ -9,6 +10,7 @@ import {
   ETIQUETA_VIVIENDA,
   ETIQUETA_VULNERABLE,
   etiquetaReporte,
+  tieneEvidenciaReporte,
   useEstadoReportes,
   useReportes,
 } from '../lib/reportes.js';
@@ -80,6 +82,7 @@ export default function Seguimiento() {
   const [editandoAyudaId, setEditandoAyudaId] = useState(null);
   const [guardando, setGuardando] = useState(false);
   const [eliminandoId, setEliminandoId] = useState(null);
+  const [verEvidencia, setVerEvidencia] = useState(false);
 
   const idReporte = reporte?.id;
   const sinSincronizar = Boolean(reporte?.pendienteCreacion);
@@ -335,6 +338,17 @@ export default function Seguimiento() {
             <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-900">
               Este caso aún no se sincronizó. El seguimiento se habilita cuando llegue al servidor.
             </p>
+          )}
+          {!sinSincronizar && tieneEvidenciaReporte(reporte) && (
+            <div className="mt-3 border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                onClick={() => setVerEvidencia(true)}
+                className="rounded-xl bg-pizarra px-3.5 py-2 text-xs font-extrabold text-white hover:opacity-90"
+              >
+                Ver evidencia de Telegram
+              </button>
+            </div>
           )}
         </section>
 
@@ -676,6 +690,16 @@ export default function Seguimiento() {
           </div>
         </div>
       </main>
+
+      {verEvidencia && !sinSincronizar && (
+        <ModalEvidencia
+          id={reporte.id}
+          origen="reporte"
+          titulo={`Evidencia · ${etiquetaReporte(reporte)}`}
+          onCerrar={() => setVerEvidencia(false)}
+        />
+      )}
     </div>
   );
+}
 }
