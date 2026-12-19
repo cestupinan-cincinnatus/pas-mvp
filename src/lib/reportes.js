@@ -20,6 +20,7 @@ export const MAX_VIDEO_BYTES = 25 * 1024 * 1024; // 25 MB para cuidar cuotas en 
 // camelCase (JS) -> snake_case (columnas de public.reportes). Solo campos de contenido.
 const CAMPOS = {
   canton: 'canton',
+  parroquia: 'parroquia',
   sector: 'sector',
   lat: 'lat',
   lon: 'lon',
@@ -85,6 +86,7 @@ export const normalizarVulnerables = (v) => ORDEN_VULNERABLES.filter((k) => (v |
 export function normalizarDatos(d) {
   return {
     canton: String(d.canton ?? '').trim(),
+    parroquia: String(d.parroquia ?? '').trim().slice(0, 80) || null,
     sector: String(d.sector ?? '').trim(),
     lat: Number(d.lat),
     lon: Number(d.lon),
@@ -125,6 +127,7 @@ function desdeFila(f) {
     id: f.id,
     codigo: f.codigo,
     canton: f.canton,
+    parroquia: f.parroquia ?? null,
     sector: f.sector,
     lat: f.lat,
     lon: f.lon,
@@ -179,6 +182,7 @@ function itemAReporte(i) {
   return {
     id: `tmp-${i.idCliente}`,
     codigo: null,
+    parroquia: null,
     ...i.datos,
     prioridad: prioridadDe(i.datos),
     estado: 'pendiente',
@@ -349,10 +353,10 @@ async function subirEvidenciaTelegram(item) {
   }
 
   const form = new FormData();
-  form.append(
-    'caption',
-    `Reporte ${item.datos.canton} · ${item.datos.sector} (${item.idCliente.slice(0, 8)})`
-  );
+  const ubicacionCaption = item.datos.parroquia
+    ? `${item.datos.canton} · ${item.datos.parroquia} · ${item.datos.sector}`
+    : `${item.datos.canton} · ${item.datos.sector}`;
+  form.append('caption', `Reporte ${ubicacionCaption} (${item.idCliente.slice(0, 8)})`);
 
   if (fotoLocal?.dataUrl) {
     const { blob, ext } = dataUrlABlob(fotoLocal.dataUrl);
