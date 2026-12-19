@@ -3,6 +3,7 @@ import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-d
 import { AuthProvider, useAuth } from './lib/auth.js';
 import { iniciarSincronizacion } from './lib/reportes.js';
 import { iniciarSincronizacionExpedientes } from './lib/expedientes.js';
+import AvisoSesionActiva from './components/AvisoSesionActiva.jsx';
 import Login from './pages/Login.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Reportar from './pages/Reportar.jsx';
@@ -55,6 +56,7 @@ export default function App() {
     <AuthProvider>
       <Sincronizador />
       <HashRouter>
+        <AvisoSesionActiva />
         <Routes>
           <Route path="/" element={<Landing />} />
           <Route path="/login" element={<Login />} />
@@ -76,4 +78,5 @@ export default function App() {
     </AuthProvider>
   );
 }
+
 
