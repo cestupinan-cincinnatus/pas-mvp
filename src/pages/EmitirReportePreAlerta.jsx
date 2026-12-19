@@ -15,6 +15,7 @@ import {
 } from '../lib/reportes.js';
 import { META_PRIORIDAD } from '../lib/prioridad.js';
 import { CANTONES_LISTA } from '../lib/cantones.js';
+import { obtenerParroquiasCanton } from '../lib/parroquiasGuayaquil.js';
 import { LogoPAS, NombrePAS } from '../components/Marca.jsx';
 
 const TIPO_INMUEBLE = {
@@ -29,6 +30,7 @@ const VULNERABLES_OPCIONES = ['mayores', 'ninos', 'discapacidad', 'embarazadas']
 function construirFormulario(pa) {
   return {
     canton: pa.canton || 'Guayaquil',
+    parroquia: pa.parroquia || '',
     sector: pa.sector || '',
     lat: pa.lat ?? '',
     lon: pa.lon ?? '',
@@ -150,6 +152,13 @@ export default function EmitirReportePreAlerta() {
     }
   }, [preAlerta, form]);
 
+  const parroquiasCanton = useMemo(
+    () => obtenerParroquiasCanton(form?.canton || ''),
+    [form?.canton]
+  );
+  const tieneCatalogoParroquias =
+    parroquiasCanton.urbanas.length > 0 || parroquiasCanton.rurales.length > 0;
+
   const alternarVulnerable = (clave) => {
     setForm((prev) => {
       if (!prev) return prev;
@@ -238,7 +247,8 @@ export default function EmitirReportePreAlerta() {
 
               <div>
                 <h1 className="text-lg font-black text-pizarra sm:text-xl">
-                  {preAlerta.canton} — {preAlerta.sector}
+                  {preAlerta.canton}
+                  {preAlerta.parroquia ? ` · ${preAlerta.parroquia}` : ''} — {preAlerta.sector}
                 </h1>
                 {preAlerta.referencia && (
                   <p className="text-xs text-slate-600 sm:text-sm">Referencia: {preAlerta.referencia}</p>
@@ -317,7 +327,7 @@ export default function EmitirReportePreAlerta() {
                     <label className="block text-xs font-bold text-slate-700">Cantón *</label>
                     <select
                       value={form.canton}
-                      onChange={(e) => setForm((f) => ({ ...f, canton: e.target.value }))}
+                      onChange={(e) => setForm((f) => ({ ...f, canton: e.target.value, parroquia: '' }))}
                       className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
                     >
                       {CANTONES_LISTA.map((c) => (
@@ -328,7 +338,38 @@ export default function EmitirReportePreAlerta() {
                     </select>
                   </div>
 
-                  <div>
+                  {tieneCatalogoParroquias ? (
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700">Parroquia (opcional)</label>
+                      <select
+                        value={form.parroquia}
+                        onChange={(e) => setForm((f) => ({ ...f, parroquia: e.target.value }))}
+                        className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                      >
+                        <option value="">Sin especificar / por revisar</option>
+                        {parroquiasCanton.urbanas.length > 0 && (
+                          <optgroup label="Parroquias Urbanas (16)">
+                            {parroquiasCanton.urbanas.map((p) => (
+                              <option key={p} value={p}>
+                                {p}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {parroquiasCanton.rurales.length > 0 && (
+                          <optgroup label="Parroquias Rurales (5)">
+                            {parroquiasCanton.rurales.map((p) => (
+                              <option key={p} value={p}>
+                                {p}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                    </div>
+                  ) : null}
+
+                  <div className={tieneCatalogoParroquias ? 'sm:col-span-2' : ''}>
                     <label className="block text-xs font-bold text-slate-700">Sector *</label>
                     <input
                       required
