@@ -46,7 +46,10 @@ export default async function handler(req, res) {
       .select('id')
       .eq('id', id)
       .maybeSingle();
-    if (eAuth) return res.status(401).json({ error: 'Sesión inválida' });
+    if (eAuth) {
+      console.error('evidencia-reporte auth error:', eAuth.code, eAuth.message);
+      return res.status(401).json({ error: 'Sesión inválida' });
+    }
     if (!visible) return res.status(404).json({ error: 'No encontrado' });
 
     // 2) file_id desde BD con service role
@@ -58,7 +61,12 @@ export default async function handler(req, res) {
       .select('telegram_photo_file_id, telegram_video_file_id')
       .eq('id', id)
       .maybeSingle();
-    if (eDb) throw new Error('db');
+    if (eDb) {
+      console.error('evidencia-reporte db error:', eDb.code, eDb.message, eDb.details || '');
+      return res.status(500).json({
+        error: `db (${eDb.code || 'err'}): ${eDb.message || 'error consultando reportes'}`,
+      });
+    }
 
     const fileId =
       tipo === 'foto'
@@ -93,9 +101,19 @@ export default async function handler(req, res) {
     res.setHeader('Content-Type', MIME[ext] || (esVideo ? 'video/mp4' : 'image/jpeg'));
     res.setHeader('Content-Disposition', 'inline');
     res.status(200);
-    Readable.fromWeb(f.body).pipe(res);
+
+    const stream = Readable.fromWeb(f.body);
+    stream.on('error', (errStream) => {
+      console.error('evidencia-reporte stream error:', errStream?.message || 'stream');
+      if (!res.headersSent) res.status(502).json({ error: 'Error transmitiendo evidencia' });
+      else res.destroy(errStream);
+    });
+    stream.pipe(res);
   } catch (err) {
-    console.error('evidencia-reporte error:', err?.message || 'unknown');
-    if (!res.headersSent) res.status(500).json({ error: 'Error interno' });
+    console.error('evidencia-reporte error:', err?.code || '', err?.message || 'unknown');
+    if (!res.headersSent) {
+      res.status(500).json({ error: `Error interno: ${err?.message || 'unknown'}` });
+    }
   }
 }
+
